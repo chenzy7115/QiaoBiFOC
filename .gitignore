@@ -6,3 +6,7 @@ __pycache__/
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
+tools/foc_desktop/build/
+tools/foc_desktop/dist/
+tools/foc_desktop/.pytest_cache/
+tools/foc_desktop/QiaoBiFOC.spec

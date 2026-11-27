@@ -89,11 +89,11 @@ QiaoBiLowPassFilter M1_Vel_Flt = QiaoBiLowPassFilter(qiaobi_config::kVelocityFil
 QiaoBiLowPassFilter M0_Curr_Flt = QiaoBiLowPassFilter(qiaobi_config::kCurrentFilterTimeConstant);
 QiaoBiLowPassFilter M1_Curr_Flt = QiaoBiLowPassFilter(qiaobi_config::kCurrentFilterTimeConstant);
 // 每路电机拥有独立的速度环、角度环和电流环。
-QiaoBiPIDController vel_loop_M0 = QiaoBiPIDController(qiaobi_config::kDefaultVelocityP, qiaobi_config::kDefaultVelocityI, qiaobi_config::kDefaultVelocityD, qiaobi_config::kDefaultVelocityRamp, voltage_power_supply / 2);
-QiaoBiPIDController angle_loop_M0 = QiaoBiPIDController(qiaobi_config::kDefaultVelocityP, qiaobi_config::kDefaultVelocityI, qiaobi_config::kDefaultVelocityD, qiaobi_config::kDefaultVelocityRamp, qiaobi_config::kDefaultAngleLimit);
+QiaoBiPIDController vel_loop_M0 = QiaoBiPIDController(qiaobi_config::kDefaultVelocityP, qiaobi_config::kDefaultVelocityI, qiaobi_config::kDefaultVelocityD, qiaobi_config::kDefaultVelocityRamp, qiaobi_config::kMaxTargetCurrentA);
+QiaoBiPIDController angle_loop_M0 = QiaoBiPIDController(qiaobi_config::kDefaultAngleP, qiaobi_config::kDefaultAngleI, qiaobi_config::kDefaultAngleD, qiaobi_config::kDefaultVelocityRamp, qiaobi_config::kDefaultAngleLimit);
 QiaoBiPIDController current_loop_M0 = QiaoBiPIDController(qiaobi_config::kDefaultCurrentP, qiaobi_config::kDefaultCurrentI, qiaobi_config::kDefaultCurrentD, qiaobi_config::kDefaultCurrentRamp, voltage_power_supply * qiaobi_config::kSvpwmLinearModulationRatio);
-QiaoBiPIDController vel_loop_M1 = QiaoBiPIDController(qiaobi_config::kDefaultVelocityP, qiaobi_config::kDefaultVelocityI, qiaobi_config::kDefaultVelocityD, qiaobi_config::kDefaultVelocityRamp, voltage_power_supply / 2);
-QiaoBiPIDController angle_loop_M1 = QiaoBiPIDController(qiaobi_config::kDefaultVelocityP, qiaobi_config::kDefaultVelocityI, qiaobi_config::kDefaultVelocityD, qiaobi_config::kDefaultVelocityRamp, qiaobi_config::kDefaultAngleLimit);
+QiaoBiPIDController vel_loop_M1 = QiaoBiPIDController(qiaobi_config::kDefaultVelocityP, qiaobi_config::kDefaultVelocityI, qiaobi_config::kDefaultVelocityD, qiaobi_config::kDefaultVelocityRamp, qiaobi_config::kMaxTargetCurrentA);
+QiaoBiPIDController angle_loop_M1 = QiaoBiPIDController(qiaobi_config::kDefaultAngleP, qiaobi_config::kDefaultAngleI, qiaobi_config::kDefaultAngleD, qiaobi_config::kDefaultVelocityRamp, qiaobi_config::kDefaultAngleLimit);
 QiaoBiPIDController current_loop_M1 = QiaoBiPIDController(qiaobi_config::kDefaultCurrentP, qiaobi_config::kDefaultCurrentI, qiaobi_config::kDefaultCurrentD, qiaobi_config::kDefaultCurrentRamp, voltage_power_supply * qiaobi_config::kSvpwmLinearModulationRatio);
 // 两路编码器分别绑定独立 I²C 控制器，避免共用总线造成地址/时序冲突。
 QiaoBiAS5600 S0 = QiaoBiAS5600(0);
@@ -374,9 +374,9 @@ void QB_Vbus(float power_supply) {
   }
   Serial.println("编码器加载完毕");
 
-  // 速度环限制为母线电压一半，电流环限制在 SVPWM 线性区内。
-  vel_loop_M0 = QiaoBiPIDController(qiaobi_config::kDefaultVelocityP, qiaobi_config::kDefaultVelocityI, qiaobi_config::kDefaultVelocityD, qiaobi_config::kDefaultVelocityRamp, voltage_power_supply / 2);
-  vel_loop_M1 = QiaoBiPIDController(qiaobi_config::kDefaultVelocityP, qiaobi_config::kDefaultVelocityI, qiaobi_config::kDefaultVelocityD, qiaobi_config::kDefaultVelocityRamp, voltage_power_supply / 2);
+  // 速度环限幅跟随目标电流限幅，避免积分饱和；电流环限制在 SVPWM 线性区内。
+  vel_loop_M0 = QiaoBiPIDController(qiaobi_config::kDefaultVelocityP, qiaobi_config::kDefaultVelocityI, qiaobi_config::kDefaultVelocityD, qiaobi_config::kDefaultVelocityRamp, qiaobi_config::kMaxTargetCurrentA);
+  vel_loop_M1 = QiaoBiPIDController(qiaobi_config::kDefaultVelocityP, qiaobi_config::kDefaultVelocityI, qiaobi_config::kDefaultVelocityD, qiaobi_config::kDefaultVelocityRamp, qiaobi_config::kMaxTargetCurrentA);
   const float current_limit = voltage_power_supply * qiaobi_config::kSvpwmLinearModulationRatio;
   current_loop_M0 = QiaoBiPIDController(qiaobi_config::kDefaultCurrentP, qiaobi_config::kDefaultCurrentI, qiaobi_config::kDefaultCurrentD, qiaobi_config::kDefaultCurrentRamp, current_limit);
   current_loop_M1 = QiaoBiPIDController(qiaobi_config::kDefaultCurrentP, qiaobi_config::kDefaultCurrentI, qiaobi_config::kDefaultCurrentD, qiaobi_config::kDefaultCurrentRamp, current_limit);
@@ -582,40 +582,40 @@ void QB_M1_setTorque(float Target)  //电流力矩环
   QB_M1_setTorque(current_loop_M1(Target - QB_M1_Current()), QB_M1_electricalAngle());
 }
 
-/** @brief M0 位置-速度-电流三级闭环；位置 rad 转角度误差后逐级生成速度/电流目标。 */
+/** @brief M0 位置-速度-电流三级闭环；位置 rad 误差直入角度环，逐级生成速度/电流目标。 */
 void QB_M0_set_Velocity_Angle(float Target)  //角度-速度-力 位置闭环
 {
-  QB_M0_setTorque(QB_M0_VEL_PID(QB_M0_ANGLE_PID((Target - QB_M0_Angle()) * 180 / PI) - QB_M0_Velocity()));
+  QB_M0_setTorque(QB_M0_VEL_PID(QB_M0_ANGLE_PID(Target - QB_M0_Angle()) - QB_M0_Velocity()));
 }
 
-/** @brief M1 位置-速度-电流三级闭环；位置 rad 转角度误差后逐级生成速度/电流目标。 */
+/** @brief M1 位置-速度-电流三级闭环；位置 rad 误差直入角度环，逐级生成速度/电流目标。 */
 void QB_M1_set_Velocity_Angle(float Target)  //角度-速度-力 位置闭环
 {
-  QB_M1_setTorque(QB_M1_VEL_PID(QB_M1_ANGLE_PID((Target - QB_M1_Angle()) * 180 / PI) - QB_M1_Velocity()));
+  QB_M1_setTorque(QB_M1_VEL_PID(QB_M1_ANGLE_PID(Target - QB_M1_Angle()) - QB_M1_Velocity()));
 }
 
-/** @brief M0 速度-电流闭环；将 rad/s 误差换算为角度误差后交给速度 PID。 */
+/** @brief M0 速度-电流闭环；rad/s 误差直接交给速度 PID。 */
 void QB_M0_setVelocity(float Target)  //速度闭环
 {
-  QB_M0_setTorque(QB_M0_VEL_PID((Target - QB_M0_Velocity()) * 180 / PI));
+  QB_M0_setTorque(QB_M0_VEL_PID(Target - QB_M0_Velocity()));
 }
 
-/** @brief M1 速度-电流闭环；将 rad/s 误差换算为角度误差后交给速度 PID。 */
+/** @brief M1 速度-电流闭环；rad/s 误差直接交给速度 PID。 */
 void QB_M1_setVelocity(float Target)  //速度闭环
 {
-  QB_M1_setTorque(QB_M1_VEL_PID((Target - QB_M1_Velocity()) * 180 / PI));
+  QB_M1_setTorque(QB_M1_VEL_PID(Target - QB_M1_Velocity()));
 }
 
-/** @brief M0 位置-电流闭环；角度 PID 输出直接作为电流目标。 */
+/** @brief M0 位置-电流闭环；角度 PID 输出直接作为电流目标，误差单位 rad。 */
 void QB_M0_set_Force_Angle(float Target)  //力位闭环
 {
-  QB_M0_setTorque(QB_M0_ANGLE_PID((Target - QB_M0_Angle()) * 180 / PI));
+  QB_M0_setTorque(QB_M0_ANGLE_PID(Target - QB_M0_Angle()));
 }
 
-/** @brief M1 位置-电流闭环；角度 PID 输出直接作为电流目标。 */
+/** @brief M1 位置-电流闭环；角度 PID 输出直接作为电流目标，误差单位 rad。 */
 void QB_M1_set_Force_Angle(float Target)  //力位闭环
 {
-  QB_M1_setTorque(QB_M1_ANGLE_PID((Target - QB_M1_Angle()) * 180 / PI));
+  QB_M1_setTorque(QB_M1_ANGLE_PID(Target - QB_M1_Angle()));
 }
 
 /** @brief 每个 FOC 循环先更新两路编码器，再读取电流并执行安全监测。 */
@@ -837,10 +837,10 @@ void qbRestoreRuntimeDefaults() {
                                         qiaobi_config::kDefaultVelocityI,
                                         qiaobi_config::kDefaultVelocityD,
                                         qiaobi_config::kDefaultVelocityRamp,
-                                        voltage_power_supply / 2.0f);
-    *qbAnglePid(motor) = QiaoBiPIDController(qiaobi_config::kDefaultVelocityP,
-                                     qiaobi_config::kDefaultVelocityI,
-                                     qiaobi_config::kDefaultVelocityD,
+                                        qiaobi_config::kMaxTargetCurrentA);
+    *qbAnglePid(motor) = QiaoBiPIDController(qiaobi_config::kDefaultAngleP,
+                                     qiaobi_config::kDefaultAngleI,
+                                     qiaobi_config::kDefaultAngleD,
                                      qiaobi_config::kDefaultVelocityRamp,
                                      qiaobi_config::kDefaultAngleLimit);
     g_modes[motor] = QIAOBI_CONTROL_TORQUE;
@@ -903,7 +903,7 @@ bool QB_setRuntimeVoltage(float value) {
   voltage_power_supply = value;
   qbCurrentPid(0)->limit = qbCurrentPid(1)->limit =
       value * qiaobi_config::kSvpwmLinearModulationRatio;
-  qbVelocityPid(0)->limit = qbVelocityPid(1)->limit = value / 2.0f;
+  qbVelocityPid(0)->limit = qbVelocityPid(1)->limit = g_target_limit;
   qbCurrentPid(0)->reset();
   qbCurrentPid(1)->reset();
   qbVelocityPid(0)->reset();
@@ -916,6 +916,9 @@ bool QB_setTargetLimit(float value) {
       value > qiaobi_config::kMaxAllowedTargetCurrentA || g_safety_fault ||
       value >= g_over_current_limit[0] || value >= g_over_current_limit[1]) return false;
   g_target_limit = value;
+  qbVelocityPid(0)->limit = qbVelocityPid(1)->limit = value;
+  qbVelocityPid(0)->reset();
+  qbVelocityPid(1)->reset();
   if (g_modes[0] == QIAOBI_CONTROL_TORQUE) M0_target = _constrain(M0_target, -value, value);
   if (g_modes[1] == QIAOBI_CONTROL_TORQUE) M1_target = _constrain(M1_target, -value, value);
   return true;
@@ -1231,15 +1234,15 @@ void QB_updateControl() {
     QB_M0_setTorque(M0_target);
   } else if (g_modes[0] == QIAOBI_CONTROL_VELOCITY) {
     QB_M0_setTorque(qbBoundedCurrent(QB_M0_VEL_PID(
-        (M0_target - QB_M0_Velocity()) * 180 / PI)));
+        M0_target - QB_M0_Velocity())));
   } else if (g_modes[0] == QIAOBI_CONTROL_POSITION) {
     QB_M0_setTorque(qbBoundedCurrent(QB_M0_ANGLE_PID(
-        (M0_target - QB_M0_Angle()) * 180 / PI)));
+        M0_target - QB_M0_Angle())));
   } else {
     const float velocity_target = QB_M0_ANGLE_PID(
-        (M0_target - QB_M0_Angle()) * 180 / PI);
+        M0_target - QB_M0_Angle());
     QB_M0_setTorque(qbBoundedCurrent(QB_M0_VEL_PID(
-        (velocity_target - QB_M0_Velocity()) * 180 / PI)));
+        velocity_target - QB_M0_Velocity())));
   }
   if (QB_isFaulted()) return;
 
@@ -1249,15 +1252,15 @@ void QB_updateControl() {
     QB_M1_setTorque(M1_target);
   } else if (g_modes[1] == QIAOBI_CONTROL_VELOCITY) {
     QB_M1_setTorque(qbBoundedCurrent(QB_M1_VEL_PID(
-        (M1_target - QB_M1_Velocity()) * 180 / PI)));
+        M1_target - QB_M1_Velocity())));
   } else if (g_modes[1] == QIAOBI_CONTROL_POSITION) {
     QB_M1_setTorque(qbBoundedCurrent(QB_M1_ANGLE_PID(
-        (M1_target - QB_M1_Angle()) * 180 / PI)));
+        M1_target - QB_M1_Angle())));
   } else {
     const float velocity_target = QB_M1_ANGLE_PID(
-        (M1_target - QB_M1_Angle()) * 180 / PI);
+        M1_target - QB_M1_Angle());
     QB_M1_setTorque(qbBoundedCurrent(QB_M1_VEL_PID(
-        (velocity_target - QB_M1_Velocity()) * 180 / PI)));
+        velocity_target - QB_M1_Velocity())));
   }
 }
 

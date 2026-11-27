@@ -20,6 +20,9 @@
  */
 void setup() {
   // 先建立串口输出，便于显示初始化进度和故障原因。
+  // 扩大发送缓冲：GET 响应等突发打印若超过默认 256 字节缓冲会阻塞写，
+  // 卡停 1 kHz 控制循环导致电机抖动；2048 字节可容纳整帧突发并由后台排空。
+  Serial.setTxBufferSize(2048);
   Serial.begin(qiaobi_config::kSerialBaudRate);
   Serial.println("QiaoBi FOC 启动：先检查接线、机械安全与驱动器参数");
 

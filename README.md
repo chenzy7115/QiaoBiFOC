@@ -172,7 +172,7 @@ loopTask 看门狗已启用：5 s
 
 - 发送 `0\n`：两路目标电流为零；
 - 正值/负值：改变目标电流方向；
-- 默认目标限幅为 `±3.0 A`，可通过 `LIMIT` 在线修改；超限时回显“已限幅”；
+- 默认目标限幅为 `±0.5 A`，可通过 `LIMIT` 在线修改；超限时回显“已限幅”；
 - `NaN`、`Inf`、非法格式和超过 64 字节的命令会被拒绝，非法目标不会改变当前目标；
 - **默认失联超时关闭**：输入一次后目标保持，直到新命令或 `0\n`；
 - 默认仍每 101 个控制循环输出一次旧五字段 CSV，约 10 Hz。
@@ -203,7 +203,7 @@ STOP\n        # 停止两路控制；位置模式下不会回到绝对零点
 | `VP1/VI1/VD1/VR1/VL1 <值>` | M1 速度环 P/I/D/ramp/limit |
 | `AP1/AI1/AD1/AR1/AL1 <值>` | M1 角度环 P/I/D/ramp/limit |
 | `LIMIT <A>` | 两路目标绝对限幅；必须小于两路 OC 阈值 |
-| `VB <V>` | 在线修正母线电压，并同步更新电流环/速度环输出限幅 |
+| `VB <V>` | 在线修正母线电压，并同步更新电流环输出限幅（速度环限幅跟随 `LIMIT`） |
 | `OC0/OC1 <A>` | 分路原始相电流过流阈值，必须高于目标限幅 |
 | `MAXVEL0/MAXVEL1 <rad/s>` | 分路超速保护；`0` 关闭，默认关闭 |
 | `TIMEOUT ON/OFF [ms]` | 运行时开启/关闭失联停止，允许 20–60000 ms |
@@ -430,7 +430,7 @@ VI0 0.10
 VL0 1.0
 ```
 
-以上数值仅演示命令格式，不是通用整定值。实际参数必须根据电机、负载和驱动器逐步整定。
+以上数值仅演示命令格式，不是通用整定值。实际参数必须根据电机、负载和驱动器逐步整定。速度环误差单位为 rad/s、角度环误差单位为 rad（不做度换算）；速度环默认 VP=0.15、VI=1.0，输出限幅跟随 `LIMIT`。
 
 停止并切回力矩模式：
 
@@ -644,7 +644,7 @@ lib/QiaoBiFOC/src/qiaobi_config.h
 | 常量 | 用途 |
 | --- | --- |
 | `kEnablePin` / `kEnableActiveLevel` | 驱动器使能引脚和有效电平 |
-| `kPowerSupplyVoltage` | 实际母线电压，影响占空比换算和速度环限幅 |
+| `kPowerSupplyVoltage` | 实际母线电压，影响占空比换算和电流环限幅 |
 | `kM0PwmPins` / `kM1PwmPins` | 两路电机 PWM 引脚 |
 | `kM0PwmChannels` / `kM1PwmChannels` | 两路 LEDC 通道 |
 | `kPwmFrequencyHz` / `kPwmResolutionBits` | PWM 频率和分辨率 |
@@ -660,12 +660,12 @@ lib/QiaoBiFOC/src/qiaobi_config.h
 | `kCurrentPidP/I/D/Ramp` | 主程序实际使用的电流 PID 参数 |
 | `kCurrentFilterTimeConstant` | 电流反馈低通时间常数，默认 0.01 s |
 | `kControlPeriodUs` | 主控制循环固定周期，默认 1000 us |
-| `kMaxTargetCurrentA` | 串口目标电流绝对限幅，默认 3.0 A |
+| `kMaxTargetCurrentA` | 串口目标电流绝对限幅，默认 0.5 A |
 | `kSerialCommandBufferSize` | 串口命令固定缓冲长度，默认 64 字节 |
 | `kSerialCommandTimeoutEnabled` | 串口失联超时保护开关，默认 `false`（目标保持） |
 | `kSerialCommandTimeoutMs` | 启用超时保护后的停止等待时间，默认 500 ms |
 | `kEncoderMaxConsecutiveErrors` | 编码器连续读取失败停机阈值，默认 20 次 |
-| `kOverCurrentThresholdA` | 原始相电流软件过流阈值，默认 4.5 A |
+| `kOverCurrentThresholdA` | 原始相电流软件过流阈值，默认 1.5 A |
 | `kOverCurrentDebounceCycles` | 过流连续超阈值次数，默认 3 次 |
 | `kSerialBaudRate` | 串口波特率 |
 
@@ -694,7 +694,7 @@ lib/QiaoBiFOC/src/qiaobi_config.h
 3. 发送 `MODE0 VEL\n`，该路目标自动清零并复位控制器；发送 `MODE0 POS\n` 或 `MODE0 VELPOS\n` 时则先保持当前机械位置，避免突然回零；
 4. 用 `M0 <目标>\n` 设置该模式目标，先用小目标验证。
 
-切换模式会复位该路电流/速度/角度 PID 与滤波器，避免旧积分残留。默认裸数字仍按两路当前模式解释：`TORQUE` 为 A，`VEL` 为 rad/s，`POS` 和 `VELPOS` 为 rad。命令目标边界分别为 ±3 A（可由 `LIMIT` 修改）、±100000 rad/s 和 ±6283.185 rad；速度环/角度环产生的内部电流指令还会受 `LIMIT` 约束，避免绕过电流目标保护。
+切换模式会复位该路电流/速度/角度 PID 与滤波器，避免旧积分残留。默认裸数字仍按两路当前模式解释：`TORQUE` 为 A，`VEL` 为 rad/s，`POS` 和 `VELPOS` 为 rad。命令目标边界分别为 ±0.5 A（可由 `LIMIT` 修改）、±100000 rad/s 和 ±6283.185 rad；速度环/角度环产生的内部电流指令还会受 `LIMIT` 约束，避免绕过电流目标保护。
 
 `STOP`、裸数字 `0` 和串口失联超时都会停止对应控制：力矩/速度模式下目标为零，位置模式下则撤销闭环输出，**不会把绝对位置改写为 0 rad**。需要重新启用位置保持时，发送非零位置目标，或重新进入 `POS`/`VELPOS` 模式以保持当前位置。
 
@@ -771,7 +771,7 @@ PlatformIO 会自动发现 `lib/QiaoBiFOC`，并将 `lib/QiaoBiFOC/src` 加入�
 
 - 初始化期间保持驱动器禁用，PWM 绑定并清零后才使能，避免使能边沿出现不确定占空比；
 - 明确初始化未使用的 C 相 ADC 引脚，避免读取未初始化内存；
-- 两路速度环都按实际母线电压的一半初始化输出限幅；
+- 两路速度环按目标电流限幅（`kMaxTargetCurrentA`）初始化输出限幅，并随 `LIMIT` 修改同步跟随，避免积分饱和；
 - 电流环输出限制在 `Vbus/√3` 的 SVPWM 线性调制区，避免负 `T0` 过调制。
 
 ### 保留的算法和功能
@@ -871,7 +871,7 @@ Windows 上运行 native 测试可使用项目脚本：
 - ADC 参考电压、线性度及零偏校准是否满足控制要求；
 - 双电机带载性能、电流环和速度环稳定性；
 - 实际控制周期是否满足电机和驱动器要求；
-- 默认 3 A 目标限幅和 4.5 A 软件过流阈值是否适合实际电机与采样电路；
+- 默认 0.5 A 目标限幅和 1.5 A 软件过流阈值是否适合实际电机与采样电路；
 - GPIO12 在复位期间是否始终为低电平。
 
 - 用户已完成早期移植版本的首次上电测试。本轮工程化改动尚未烧录到实际板卡，必须重新验证：编码器通信、电流方向、机械对齐、发送 `0` 停止、独立目标、运行时超时停止、CLEAR 后重新对齐、NVS 保存/加载、过流停机、看门狗复位和双电机带载稳定性。
@@ -893,7 +893,58 @@ Windows 上运行 native 测试可使用项目脚本：
 - 串口命令、裸数字协议、五字段 CSV 与扩展 CSV 字段顺序保持不变，原串口上位机无需改名即可继续使用。
 - Preferences/NVS 命名空间由 `"foc"` 改为 `"qiaobi_foc"`，配置结构版本重置为 1。程序不会自动读取或迁移旧 `"foc"` 数据；升级后请重新执行 `SAVE CONFIG` 和 `SAVE ALIGN`。`FACTORY` 只清理新命名空间。
 
-## 12. 版权与许可
+## 12. Windows 上位机
+
+Windows 上位机已于 2026-11-28 迁出本仓库，现为独立项目，本机位于 `D:\python\FOC\foc_desktop`（本仓库 `tools/` 仅保留 native 测试脚本）。上位机基于 PySide6、pyserial 和 pyqtgraph，提供双电机独立目标、四种控制模式（TORQUE/VEL/POS/VELPOS，POS/VELPOS 为相对坐标）、PID 与保护参数在线整定、实时 Iq/速度/角度曲线、故障提示、串口日志和 CSV 记录。项目状态与需求见该目录的 `PROJECT_TRACKING.md` 与 `REQUIREMENTS.md`。
+
+### 独立环境
+
+所有依赖只安装到项目内的 `.venv`，不修改系统 Python 或全局包。首次使用在**上位机项目根目录**执行：
+
+```powershell
+cd D:\python\FOC\foc_desktop
+.\setup_env.ps1
+```
+
+启动上位机：
+
+```powershell
+.\run_desktop.ps1
+```
+
+运行自动化测试：
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+打包为不需要安装 Python 的 Windows 文件夹：
+
+```powershell
+.\build_exe.ps1
+```
+
+输出位于 `dist\QiaoBiFOC`，运行其中的 `QiaoBiFOC.exe`。
+
+### 连接与安全行为
+
+- 默认波特率为 115200，连接后先发送 `STOP`，不会自动恢复上次目标；
+- 端口列表优先排列 CH340、CP210、FT232 等 USB 串口，避免默认选中主板自带串口（如 COM1）后“已连接但收不到 FOC 数据”；连接后 4 秒内未收到 `READY` 会给出换端口提示；
+- 初始化时依次执行 `STREAM OFF`、`GET`、`FAULT?`、`TIMEOUT ON 500` 和 `STREAM EXT 50`（20 Hz 遥测）；
+- 运行中每 200 ms 发送一次 `GET`，同时刷新状态并作为固件失联保护心跳；
+- 统一停止按钮使用最高命令优先级，串口断开时也会尝试发送 `STOP`；
+- 目标、模式和停止控件只在“已连接、`READY=1`、无故障锁存”时启用，每路面板会显示当前禁用原因；
+- 目标数字框获得焦点时会全选旧值；**只有按 Enter 或点击“设置目标”才会下发**，输入后点击其他地方不会发送；
+- POS/VELPOS 面板值为相对入口零点的偏移（进入模式自动锁存累计角度零点，"重新锁定位置零点"可重新锁零），避免小绝对目标导致多圈飞行；
+- `CLEAR`、`CAL`、`ALIGN`、`LOAD ALIGN` 和 `FACTORY` 等操作需要二次确认；
+- 同一串口不能被 VOFA、串口监视器和本上位机同时打开；端口被占用时会提示关闭其他程序；
+- 软件停止不能替代硬件急停、驱动器过流保护和限流电源。
+
+### 验证边界
+
+上位机单元测试当前 **84 项**全部通过（覆盖协议解析、命令优先级、目标显式下发、输入防冲刷、量程联动、POS 相对坐标、CSV 记录与界面构建），固件 native 测试 **14/14** 通过；COM7 实机已验证连接、`READY` 状态、扩展遥测解析与 TORQUE 滑块平滑控制。VEL 抖动修复（固件 SI 化与限幅跟随）已烧录、POS 相对坐标已打包，待实机验收；实际电机带载控制、通信失联后的硬件停止、故障注入和长时间运行仍需按安全清单在实机上验证。
+
+## 13. 版权与许可
 
 QiaoBi FOC 由 Qiaobi 基于 DengFOC V0.2 修改而来：
 

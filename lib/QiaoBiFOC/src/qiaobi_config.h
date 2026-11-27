@@ -65,17 +65,20 @@ constexpr float kM0CurrentGainSign = 1.0f;       //!< M0 电流方向校正，�
 constexpr float kM1CurrentGainSign = 1.0f;       //!< M1 电流方向校正，测量反向时改为 -1
 
 // 控制环与滤波参数
-constexpr float kDefaultVelocityP = 2.0f;        //!< 默认速度环比例增益
-constexpr float kDefaultVelocityI = 0.0f;        //!< 默认速度环积分增益
+constexpr float kDefaultVelocityP = 0.15f;       //!< 默认速度环比例增益，A/(rad/s)
+constexpr float kDefaultVelocityI = 1.0f;        //!< 默认速度环积分增益，A/(rad/s·s)
 constexpr float kDefaultVelocityD = 0.0f;        //!< 默认速度环微分增益
 constexpr float kDefaultVelocityRamp = 100000.0f; //!< 默认速度环输出变化率
+constexpr float kDefaultAngleP = 2.0f;           //!< 默认角度环比例增益，误差单位 rad
+constexpr float kDefaultAngleI = 0.0f;           //!< 默认角度环积分增益
+constexpr float kDefaultAngleD = 0.0f;           //!< 默认角度环微分增益
 constexpr float kDefaultAngleLimit = 100.0f;      //!< 默认角度环输出限幅
 constexpr float kSvpwmLinearModulationRatio = 0.57735026919f; //!< SVPWM 线性区上限 Vbus/√3
 constexpr float kDefaultCurrentP = 1.2f;         //!< 初始化时的电流环比例增益
 constexpr float kDefaultCurrentI = 0.0f;         //!< 初始化时的电流环积分增益
 constexpr float kDefaultCurrentD = 0.0f;         //!< 初始化时的电流环微分增益
 constexpr float kDefaultCurrentRamp = 100000.0f; //!< 初始化时的电流环输出变化率
-constexpr float kVelocityFilterTimeConstant = 0.01f; //!< 速度低通时间常数，单位 s
+constexpr float kVelocityFilterTimeConstant = 0.03f; //!< 速度低通时间常数，单位 s；抑制 AS5600 量化噪声
 constexpr float kCurrentFilterTimeConstant = 0.01f; //!< 电流低通时间常数，单位 s
 
 // 入口程序的有效控制参数，保留源例程设置。
@@ -90,8 +93,8 @@ constexpr uint32_t kSerialReportIntervalLoops = 100; //!< 串口数据上报循�
 constexpr uint8_t kSerialCommandBufferSize = 64; //!< 串口命令固定缓冲长度，单位字节
 constexpr bool kSerialCommandTimeoutEnabled = false; //!< 串口超时保护；false 时目标保持到新命令或发送 0
 constexpr uint32_t kSerialCommandTimeoutMs = 500; //!< 启用串口超时保护后的超时时间，单位 ms
-constexpr float kMaxTargetCurrentA = 3.0f;       //!< 串口目标电流绝对限幅，单位 A
-constexpr float kOverCurrentThresholdA = 4.5f;  //!< 原始相电流软件过流阈值，单位 A
+constexpr float kMaxTargetCurrentA = 0.5f;       //!< 串口目标电流绝对限幅，单位 A
+constexpr float kOverCurrentThresholdA = 1.5f;  //!< 原始相电流软件过流阈值，单位 A
 constexpr uint8_t kOverCurrentDebounceCycles = 3; //!< 过流连续超阈值次数，避免瞬时误触发
 constexpr uint32_t kControlPeriodUs = 1000;     //!< 主控制循环固定周期，单位 us
 constexpr uint32_t kWatchdogTimeoutS = 5;         //!< loopTask 看门狗超时，单位 s
