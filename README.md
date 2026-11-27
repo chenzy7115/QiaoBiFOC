@@ -66,7 +66,7 @@ QiaoBi FOC（峭壁 FOC）基于 DengFOC V0.2 修改，并由 Qiaobi 重构为 P
 pio run
 ```
 
-`pio run` 默认构建 `lolin32_lite` 和 `esp32dev` 两个 ESP32 固件环境。普通固件使用者只需要 PlatformIO，PlatformIO 会自动下载 ESP32 工具链，**不需要安装 MinGW、`g++` 或 native 测试环境**。
+`pio run` 默认只构建 `lolin32_lite` 环境，点击 PlatformIO 工具栏的 Build/Upload 也只会处理这一种环境。`esp32dev` 保留为可选兼容环境，需要时通过 `-e esp32dev` 显式构建。普通固件使用者只需要 PlatformIO，PlatformIO 会自动下载 ESP32 工具链，**不需要安装 MinGW、`g++` 或 native 测试环境**。
 
 如果只构建当前板卡，也可显式指定：
 
@@ -836,7 +836,7 @@ PlatformIO 会自动发现 `lib/QiaoBiFOC`，并将 `lib/QiaoBiFOC/src` 加入�
 
 ### 构建与测试
 
-已完成 `lolin32_lite` 和 `esp32dev` 固件交叉编译。`pio run` 默认只构建这两个固件环境；`native` 是可选的主机端算法测试环境，不会参与普通 Build。
+已完成 `lolin32_lite` 和 `esp32dev` 固件交叉编译。`pio run` 默认只构建 `lolin32_lite`，避免一次操作处理多个环境；`esp32dev` 可通过 `-e esp32dev` 显式构建，`native` 是可选的主机端算法测试环境，不会参与普通 Build。
 
 Windows 上运行 native 测试可使用项目脚本：
 
