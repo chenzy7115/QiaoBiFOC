@@ -1,0 +1,35 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "QiaoBi FOC: Build",
+      "type": "process",
+      "command": "pio",
+      "args": ["run", "-e", "lolin32_lite"],
+      "group": "build",
+      "problemMatcher": "$platformio"
+    },
+    {
+      "label": "QiaoBi FOC: Upload and Monitor",
+      "type": "process",
+      "command": "pio",
+      "args": ["run", "-e", "lolin32_lite", "-t", "upload", "-t", "monitor"],
+      "group": "none",
+      "problemMatcher": "$platformio"
+    },
+    {
+      "label": "QiaoBi FOC: Native Unit Tests",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}\\tools\\run_native_tests.ps1"
+      ],
+      "group": "test",
+      "problemMatcher": []
+    }
+  ]
+}

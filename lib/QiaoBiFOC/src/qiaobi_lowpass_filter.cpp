@@ -1,9 +1,20 @@
-#include "lowpass_filter.h"
+/*
+ * QiaoBi FOC
+ * Copyright (C) 2026 Qiaobi
+ * Based on DengFOC V0.2; Copyright (C) 灯哥 (DengFOC).
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Licensed under the GNU General Public License, version 3 or later.
+ * See LICENSE and NOTICE for attribution and license terms.
+ */
+#include "qiaobi_lowpass_filter.h"
+#include <cmath>
 
-/** @file lowpass_filter.cpp @brief 一阶低通滤波器的初始化和实时计算。 */
+using std::isfinite;
+
+/** @file qiaobi_lowpass_filter.cpp @brief 一阶低通滤波器的初始化和实时计算。 */
 
 /** @brief 保存时间常数，将上次输出和时间戳初始化为零/当前时刻。 */
-LowPassFilter::LowPassFilter(float time_constant)
+QiaoBiLowPassFilter::QiaoBiLowPassFilter(float time_constant)
     : Tf(time_constant > 0.0f ? time_constant : 1e-3f)
     , y_prev(0.0f)
 {
@@ -12,7 +23,7 @@ LowPassFilter::LowPassFilter(float time_constant)
 
 
 /** @brief 重置滤波输出和时间戳。 */
-void LowPassFilter::reset(float initial_value){
+void QiaoBiLowPassFilter::reset(float initial_value){
     y_prev = isfinite(initial_value) ? initial_value : 0.0f;
     timestamp_prev = micros();
 }
@@ -22,7 +33,7 @@ void LowPassFilter::reset(float initial_value){
  * @param x 当前输入值
  * @return 滤波输出；长时间无采样时直接跟随输入以恢复响应
  */
-float LowPassFilter::operator() (float x)
+float QiaoBiLowPassFilter::operator() (float x)
 {
     if (!isfinite(x)) {
         reset();

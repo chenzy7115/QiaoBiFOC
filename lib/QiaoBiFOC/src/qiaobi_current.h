@@ -1,18 +1,26 @@
-#ifndef INLINE_CURRENT_H
-#define INLINE_CURRENT_H
+/*
+ * QiaoBi FOC
+ * Copyright (C) 2026 Qiaobi
+ * Based on DengFOC V0.2; Copyright (C) 灯哥 (DengFOC).
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Licensed under the GNU General Public License, version 3 or later.
+ * See LICENSE and NOTICE for attribution and license terms.
+ */
+#ifndef QIAOBI_CURRENT_H
+#define QIAOBI_CURRENT_H
 
 #include <Arduino.h>
 
 /**
- * @file InlineCurrent.h
+ * @file qiaobi_current.h
  * @brief 双路低侧采样电流检测，支持两相或三相 ADC 输入。
- * @note 当前工程只连接 A/B 相，C 相引脚由 config.h 标记为未连接。
+ * @note 当前工程只连接 A/B 相，C 相引脚由 qiaobi_config.h 标记为未连接。
  */
-class CurrSense
+class QiaoBiCurrentSense
 {
   public:
     /** @brief 构造电流采样对象；Mot_Num 为 0/1 时选择 M0/M1 配置。 */
-    CurrSense(int Mot_Num);
+    QiaoBiCurrentSense(int Mot_Num);
     /** @brief 读取指定 ADC 引脚并转换为电压，返回单位 V。 */
     float readADCVoltageInline(const int pinA);
     /** @brief 将有效 ADC 引脚配置为输入；无效引脚会被跳过。 */

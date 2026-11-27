@@ -1,18 +1,26 @@
-#ifndef AS5600_H
-#define AS5600_H
+/*
+ * QiaoBi FOC
+ * Copyright (C) 2026 Qiaobi
+ * Based on DengFOC V0.2; Copyright (C) 灯哥 (DengFOC).
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Licensed under the GNU General Public License, version 3 or later.
+ * See LICENSE and NOTICE for attribution and license terms.
+ */
+#ifndef QIAOBI_AS5600_H
+#define QIAOBI_AS5600_H
 
 #include <Arduino.h>
 #include "Wire.h"
 
 /**
- * @file AS5600.h
+ * @file qiaobi_as5600.h
  * @brief AS5600 磁编码器驱动，支持单圈读取、圈数累计和速度计算。
  */
-class Sensor_AS5600
+class QiaoBiAS5600
 {
   public:
-    /** @brief 构造编码器对象；Mot_Num 用于区分 M0/M1，当前引脚由 config.h 管理。 */
-    Sensor_AS5600(int Mot_Num);
+    /** @brief 构造编码器对象；Mot_Num 用于区分 M0/M1，当前引脚由 qiaobi_config.h 管理。 */
+    QiaoBiAS5600(int Mot_Num);
     /** @brief 绑定 I²C 总线并初始化角度、时间戳；成功返回 true。 */
     bool Sensor_init(TwoWire* _wire = &Wire);
     /** @brief 读取单圈角度并检测跨零圈数，应在每个 FOC 循环调用。 */
@@ -27,6 +35,8 @@ class Sensor_AS5600
     float getVelocity();
     /** @brief 获取当前单圈机械角度，范围 [0, 2π)，单位 rad。 */
     float getMechanicalAngle();
+    /** @brief 将当前机械位置设为累计零点，并重置速度计算基准。 */
+    void zeroAngle();
     /** @brief 从 AS5600 的 0x0C/0x0D 寄存器读取 12 位原始角度并转换为 rad；失败返回 NAN。 */
     double getSensorAngle();
   private:
@@ -41,6 +51,7 @@ class Sensor_AS5600
     float vel_angle_prev=0;                //!< 上次计算速度时保存的单圈角度
     unsigned long vel_angle_prev_ts=0;     //!< 上次计算速度的时刻，单位 us
     int32_t full_rotations=0;              //!< 累计完整圈数
+    double position_offset=0.0;           //!< ZERO 命令设置的位置参考偏移
     int32_t vel_full_rotations=0;          //!< 上次计算速度时的累计圈数
     TwoWire* wire = nullptr;              //!< 当前编码器使用的 I²C 总线
     uint8_t consecutive_errors=0;         //!< 连续 I²C 读取失败次数

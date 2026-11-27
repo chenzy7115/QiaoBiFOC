@@ -1,11 +1,21 @@
-#include "pid.h"
-#include <Arduino.h>
+/*
+ * QiaoBi FOC
+ * Copyright (C) 2026 Qiaobi
+ * Based on DengFOC V0.2; Copyright (C) 灯哥 (DengFOC).
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Licensed under the GNU General Public License, version 3 or later.
+ * See LICENSE and NOTICE for attribution and license terms.
+ */
+#include "qiaobi_pid.h"
+#include <cmath>
 
-/** @file pid.cpp @brief 带实际时间步长、梯形积分、限幅和变化率限制的 PID 实现。 */
+using std::isfinite;
+
+/** @file qiaobi_pid.cpp @brief 带实际时间步长、梯形积分、限幅和变化率限制的 PID 实现。 */
 #define _constrain(amt,low,high) ((amt)<(low)?(low):((amt)>(high)?(high):(amt)))
 
 /** @brief 保存 PID 参数并将历史误差、输出、积分和时间戳清零。 */
-PIDController::PIDController(float P, float I, float D, float ramp, float limit)
+QiaoBiPIDController::QiaoBiPIDController(float P, float I, float D, float ramp, float limit)
     : P(P)
     , I(I)
     , D(D)
@@ -19,7 +29,7 @@ PIDController::PIDController(float P, float I, float D, float ramp, float limit)
 }
 
 /** @brief 清零 PID 的全部历史状态，避免故障或模式切换后残留积分。 */
-void PIDController::reset(){
+void QiaoBiPIDController::reset(){
     error_prev = 0.0f;
     output_prev = 0.0f;
     integral_prev = 0.0f;
@@ -31,7 +41,7 @@ void PIDController::reset(){
  * @param error 本次跟踪误差
  * @return 经过积分/输出限幅和变化率限制的控制量
  */
-float PIDController::operator() (float error){
+float QiaoBiPIDController::operator() (float error){
     // 非有限误差会污染全部状态，直接清零并返回安全零输出。
     if (!isfinite(error)) {
         reset();

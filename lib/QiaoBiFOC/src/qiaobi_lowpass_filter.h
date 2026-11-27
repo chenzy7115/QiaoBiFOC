@@ -1,25 +1,34 @@
-//灯哥开源，遵循GNU协议，转载请著名版权！
-//GNU开源协议（GNU General Public License, GPL）是一种自由软件许可协议，保障用户能够自由地使用、研究、分享和修改软件。
-//该协议的主要特点是，要求任何修改或衍生的作品必须以相同的方式公开发布，即必须开源。此外，该协议也要求在使用或分发软件时，必须保留版权信息和许可协议。GNU开源协议是自由软件基金会（FSF）制定和维护的一种自由软件许可协议，常用于GNU计划的软件和其他软件。
+/*
+ * QiaoBi FOC
+ * Copyright (C) 2026 Qiaobi
+ * Based on DengFOC V0.2; Copyright (C) 灯哥 (DengFOC).
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Licensed under the GNU General Public License, version 3 or later.
+ * See LICENSE and NOTICE for attribution and license terms.
+ */
 
-#ifndef LOWPASS_FILTER_H
-#define LOWPASS_FILTER_H
+#ifndef QIAOBI_LOWPASS_FILTER_H
+#define QIAOBI_LOWPASS_FILTER_H
 
+#ifdef QIAOBI_NATIVE_TEST
+#include "qiaobi_native_test.h"
+#else
 #include <Arduino.h>
+#endif
 
 /**
- * @file lowpass_filter.h
+ * @file qiaobi_lowpass_filter.h
  * @brief 一阶低通滤波器，根据实际时间间隔自动更新滤波系数。
  */
-class LowPassFilter
+class QiaoBiLowPassFilter
 {
 public:
     /**
      * @brief 构造低通滤波器。
      * @param Tf 滤波时间常数，单位 s；越大输出越平滑、延迟越高
      */
-    LowPassFilter(float Tf);
-    ~LowPassFilter() = default;
+    QiaoBiLowPassFilter(float Tf);
+    ~QiaoBiLowPassFilter() = default;
 
     /**
      * @brief 输入一个新采样值并返回滤波结果。

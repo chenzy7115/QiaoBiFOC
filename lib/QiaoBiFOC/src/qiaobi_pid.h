@@ -1,11 +1,25 @@
-#ifndef PID_H
-#define PID_H
+/*
+ * QiaoBi FOC
+ * Copyright (C) 2026 Qiaobi
+ * Based on DengFOC V0.2; Copyright (C) 灯哥 (DengFOC).
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Licensed under the GNU General Public License, version 3 or later.
+ * See LICENSE and NOTICE for attribution and license terms.
+ */
+#ifndef QIAOBI_PID_H
+#define QIAOBI_PID_H
+
+#ifdef QIAOBI_NATIVE_TEST
+#include "qiaobi_native_test.h"
+#else
+#include <Arduino.h>
+#endif
 
 /**
- * @file pid.h
+ * @file qiaobi_pid.h
  * @brief 基于实际采样时间的数字 PID，包含积分限幅、输出限幅和变化率限制。
  */
-class PIDController
+class QiaoBiPIDController
 {
 public:
     /**
@@ -16,8 +30,8 @@ public:
      * @param ramp 输出最大变化率；<=0 表示不启用变化率限制
      * @param limit 积分项和总输出的绝对值限幅
      */
-    PIDController(float P, float I, float D, float ramp, float limit);
-    ~PIDController() = default;
+    QiaoBiPIDController(float P, float I, float D, float ramp, float limit);
+    ~QiaoBiPIDController() = default;
 
     /**
      * @brief 根据误差计算一次 PID 输出。

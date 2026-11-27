@@ -1,11 +1,23 @@
+PlatformIO 单元测试说明
 
-This directory is intended for PlatformIO Test Runner and project tests.
+算法测试（Windows）：
+  .\tools\run_native_tests.ps1
 
-Unit Testing is a software testing method by which individual units of
-source code, sets of one or more MCU program modules together with associated
-control data, usage procedures, and operating procedures, are tested to
-determine whether they are fit for use. Unit testing finds problems early
-in the development cycle.
+若没有 g++，可由脚本安装 MSYS2 MinGW-w64：
+  .\tools\run_native_tests.ps1 -Install
 
-More information about PlatformIO Unit Testing:
-- https://docs.platformio.org/en/latest/advanced/unit-testing/index.html
+其他平台直接执行：
+  pio test -e native
+
+test_qiaobi_algorithms 覆盖：
+- PID 比例、输出限幅、梯形积分、ramp、NaN 复位；
+- 一阶低通响应与非法输入；
+- 七段式 SVPWM 零电压、六扇区范围、负电压等价角度偏移、非法输入；
+- Clarke/Park q 轴计算、角度归一化、跨零圈数和速度差分。
+
+native 是可选的主机端测试环境，不参与默认固件构建。普通 ESP32 使用者只需 PlatformIO；
+只有运行单元测试时才需要 gcc/g++。Windows 推荐使用上述脚本自动查找或安装 MinGW-w64。
+
+当前已使用 MinGW-w64 GCC 16.2.0 完成验证，test_qiaobi_algorithms 共 14 项全部通过。
+
+硬件在环、过流、看门狗和编码器故障注入需按 README 的实测清单人工执行。

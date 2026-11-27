@@ -1,0 +1,20 @@
+{
+  "name": "QiaoBiFOC",
+  "version": "0.1.0",
+  "description": "ESP32 dual-motor sensor-based FOC, SVPWM, runtime console and NVS configuration",
+  "keywords": ["QiaoBiFOC", "FOC", "SVPWM", "ESP32", "motor", "AS5600"],
+  "authors": [
+    {
+      "name": "Qiaobi"
+    },
+    {
+      "name": "灯哥 (DengFOC)"
+    }
+  ],
+  "license": "GPL-3.0-or-later",
+  "frameworks": "arduino",
+  "platforms": "espressif32",
+  "build": {
+    "src_filter": "+<*.cpp>"
+  }
+}

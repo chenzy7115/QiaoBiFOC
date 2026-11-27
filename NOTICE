@@ -1,0 +1,40 @@
+QiaoBi FOC（峭壁 FOC / qiaobiFoc）
+Copyright (C) 2026 Qiaobi
+SPDX-License-Identifier: GPL-3.0-or-later
+
+项目来源
+========
+
+本项目由 Qiaobi（峭壁）在 DengFOC V0.2 的基础上修改、重构、重命名和扩展，
+用于 ESP32 双电机有感 FOC、SVPWM 和串口控制。
+
+原始版权与署名
+==============
+
+- 原始项目：DengFOC V0.2
+- 原作者：灯哥（DengFOC）
+- 原始版权声明：Copyright (C) 灯哥（DengFOC）
+- 原始声明：灯哥开源，遵循GNU协议，转载请著名版权！
+
+原始版权和署名必须保留。本项目不改变原始代码的版权归属，也不代表原作者
+认可或参与本项目的后续修改。
+
+QiaoBi FOC 修改说明
+===================
+
+- 将原 DengFOC V0.2 示例整理并扩展为 PlatformIO 工程；
+- 重命名项目、库、头文件、类、类型和公开接口；
+- 增加集中配置、串口控制台、运行时可调参数、NVS 持久化和故障保护；
+- 提取可测试的 SVPWM、Clarke/Park、角度和速度计算核心；
+- 增加双固件环境、原生单元测试和使用文档。
+
+许可证
+======
+
+本项目作为原始 GPL 代码的衍生作品，整体以 GNU General Public License
+Version 3 or any later version（GPL-3.0-or-later）授权。完整许可证文本见
+项目根目录 `LICENSE`，源码文件头部同时标注 SPDX 许可证标识。
+
+分发本项目或修改后的固件时，必须保留原始版权、署名和许可声明，并按照
+GPL-3.0-or-later 的要求提供相应源代码。软件按“现状”提供，不附带任何明示
+或默示担保。
