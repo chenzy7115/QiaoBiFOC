@@ -1,5 +1,7 @@
 # QiaoBi FOC - ESP32 双电机有感 FOC / SVPWM
 
+[中文](README.md) | [English](README.en.md)
+
 QiaoBi FOC（峭壁 FOC）基于 DengFOC V0.2 修改，并由 Qiaobi 重构为 PlatformIO 工程，目标开发板为 **WEMOS LOLIN32 Lite（ESP32）**，使用 **Arduino 框架**。
 
 工程实现两路电机的：
@@ -731,7 +733,8 @@ lib/QiaoBiFOC/src/qiaobi_config.h
 ├── test/test_qiaobi_algorithms/  # 原生单元测试
 ├── LICENSE                         # GPL-3.0 许可证
 ├── NOTICE                          # 来源与修改说明
-└── README.md
+├── README.md
+└── README.en.md                    # 英文文档
 ```
 
 PlatformIO 会自动发现 `lib/QiaoBiFOC`，并将 `lib/QiaoBiFOC/src` 加入头文件搜索路径。工程不需要额外第三方 PlatformIO 库，只使用 Arduino-ESP32 自带的 `Wire`、LEDC、ADC 和串口功能。
