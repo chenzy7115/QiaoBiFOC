@@ -137,7 +137,7 @@ void QB_printConsoleHelp() {
   Serial.println("命令帮助（不区分大小写，参数以空格分隔）：");
   Serial.println("  <数值> / T <数值>       按两路当前模式设置目标；默认力矩模式单位 A，0 停止");
   Serial.println("  M0 <数值> / M1 <数值>    独立设置目标：力矩 A、速度 rad/s、位置 rad");
-  Serial.println("  STOP                     停止两路控制；位置模式下撤销输出，不回到绝对零点");
+  Serial.println("  STOP / M0 0 / M1 0            停止；位置模式保留当前坐标并撤销输出，不回绝对零点");
   Serial.println("  P0/P1、I0/I1、D0/D1、R0/R1 <值>  电流环 P/I/D/输出变化率");
   Serial.println("  VP0/VI0/VD0/VR0/VL0 <值>、AP0/AI0/AD0/AR0/AL0 <值>  M0 速度/角度环");
   Serial.println("  VP1/VI1/VD1/VR1/VL1 <值>、AP1/AI1/AD1/AR1/AL1 <值>  M1 速度/角度环");
@@ -199,6 +199,13 @@ void QB_handleCommand(const char* command) {
   memcpy(copy, command, length + 1);
   char* tokens[6] = {nullptr};
   const uint8_t token_count = qbSplitTokens(copy, tokens, 6);
+  auto applyTarget = [](int motor, float target, bool* clamped) {
+    if (target == 0.0f) {
+      if (clamped != nullptr) *clamped = false;
+      return QB_stopMotor(motor);
+    }
+    return QB_setTarget(motor, target, clamped);
+  };
 
   // 完全保留源例程：裸浮点数同时作为 M0/M1 的电流目标。
   float numeric = 0.0f;
@@ -209,8 +216,8 @@ void QB_handleCommand(const char* command) {
     }
     bool clamped0 = false;
     bool clamped1 = false;
-    const bool ok0 = QB_setTarget(0, numeric, &clamped0);
-    const bool ok1 = QB_setTarget(1, numeric, &clamped1);
+    const bool ok0 = applyTarget(0, numeric, &clamped0);
+    const bool ok1 = applyTarget(1, numeric, &clamped1);
     if (!ok0 || !ok1) {
       Serial.println("ERR 目标设置失败");
       return;
@@ -249,12 +256,9 @@ void QB_handleCommand(const char* command) {
     Serial.printf("FAULTED=%s REASON=%s GUIDE=%s\n", state.faulted ? "1" : "0",
                   state.fault_reason, state.recovery_guide);
   } else if (strcmp(name, "STOP") == 0 && token_count == 1) {
-    bool ignored = false;
-    if (!QB_setTarget(0, 0.0f, &ignored) || !QB_setTarget(1, 0.0f, &ignored)) {
-      Serial.println("ERR 故障锁存中，输出已保持为零");
-    } else {
-      Serial.println("M0/M1 已停止（位置模式不会回到绝对零点）");
-    }
+    const bool ok = QB_stopMotor(0) && QB_stopMotor(1);
+    Serial.println(ok ? "M0/M1 已停止（位置模式保留当前坐标并撤销输出）"
+                      : "ERR 停止命令失败");
   } else if ((strcmp(name, "M0") == 0 || strcmp(name, "M1") == 0 ||
               strcmp(name, "T") == 0) && token_count == 2) {
     float target = NAN;
@@ -265,10 +269,10 @@ void QB_handleCommand(const char* command) {
     bool clamped0 = false;
     bool clamped1 = false;
     bool ok = true;
-    if (strcmp(name, "M0") == 0) ok = QB_setTarget(0, target, &clamped0);
-    if (strcmp(name, "M1") == 0) ok = QB_setTarget(1, target, &clamped1);
+    if (strcmp(name, "M0") == 0) ok = applyTarget(0, target, &clamped0);
+    if (strcmp(name, "M1") == 0) ok = applyTarget(1, target, &clamped1);
     if (strcmp(name, "T") == 0) {
-      ok = QB_setTarget(0, target, &clamped0) && QB_setTarget(1, target, &clamped1);
+      ok = applyTarget(0, target, &clamped0) && applyTarget(1, target, &clamped1);
     }
     if (!ok) {
       Serial.println("ERR 目标设置失败");

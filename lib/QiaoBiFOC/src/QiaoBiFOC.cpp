@@ -14,6 +14,7 @@
 #include "qiaobi_config.h"
 #include "qiaobi_svpwm.h"
 #include "qiaobi_console.h"
+#include "QiaoBiFOC.h"
 #include "qiaobi_math.h"
 #include <Preferences.h>
 #include <esp_task_wdt.h>
@@ -136,15 +137,18 @@ void qbPrintTelemetryDirect(const QbTelemetryFrame& frame) {
 void qbResetMotorState(int motor);
 }  // namespace
 
-/** @brief 停止单路控制：清零目标、撤销该路闭环输出并复位控制状态。 */
+/** @brief 停止单路控制：位置模式保持当前累计坐标，其余模式清零目标。 */
 static void qbStopMotorTarget(int motor) {
-  if (motor == 0) M0_target = 0.0f;
-  else M1_target = 0.0f;
+  const QiaoBiControlMode mode = g_modes[motor];
+  const bool hold_position = g_system_ready &&
+      (mode == QIAOBI_CONTROL_POSITION || mode == QIAOBI_CONTROL_VELOCITY_POSITION);
+  if (motor == 0) M0_target = hold_position ? static_cast<float>(QB_M0_Angle()) : 0.0f;
+  else M1_target = hold_position ? static_cast<float>(QB_M1_Angle()) : 0.0f;
   g_target_active[motor] = false;
   qbResetMotorState(motor);
 }
 
-/** @brief 停止两路控制；位置模式下不会把目标改写为绝对零点。 */
+/** @brief 停止两路控制；位置模式保留当前坐标并撤销输出，不执行位置限幅。 */
 static void qbStopTargets() {
   qbStopMotorTarget(0);
   qbStopMotorTarget(1);
@@ -800,8 +804,7 @@ void qbResetMotorState(int motor) {
   (motor == 0 ? &M0_Curr_Flt : &M1_Curr_Flt)->reset();
 }
 bool qbTargetsAreStopped() {
-  return !g_target_active[0] && !g_target_active[1] &&
-         M0_target == 0.0f && M1_target == 0.0f;
+  return !g_target_active[0] && !g_target_active[1];
 }
 void qbRestoreDriverIfNeeded(bool was_enabled) {
   if (was_enabled && g_system_ready && !g_safety_fault) QB_enable();
@@ -983,6 +986,13 @@ bool QB_setTarget(int motor, float target, bool* clamped) {
 
 float QB_getTarget(int motor) {
   return motor == 0 ? M0_target : M1_target;
+}
+
+bool QB_stopMotor(int motor) {
+  if (motor < 0 || motor > 1) return false;
+  qbStopMotorTarget(motor);
+  QB_noteCommand();
+  return true;
 }
 
 bool QB_setRuntimePid(int motor, int loop, char field, float value) {
@@ -1170,6 +1180,8 @@ bool QB_alignRuntime(int motor) {
 bool QB_zeroPosition(int motor) {
   if (motor < 0 || motor > 1 || !g_system_ready || g_safety_fault || !qbTargetsAreStopped()) return false;
   (motor == 0 ? S0 : S1).zeroAngle();
+  if (motor == 0) M0_target = 0.0f;
+  else M1_target = 0.0f;
   qbResetMotorState(motor);
   return true;
 }

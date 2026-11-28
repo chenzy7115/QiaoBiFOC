@@ -70,6 +70,8 @@ void QB_printTelemetryHeader();
 
 bool QB_setTarget(int motor, float target, bool* clamped = nullptr);
 float QB_getTarget(int motor);
+/** @brief 停止单路输出；位置模式保留当前累计坐标，避免把 0 限幅成大位置目标。 */
+bool QB_stopMotor(int motor);
 bool QB_setRuntimePid(int motor, int loop, char field, float value);
 bool QB_setRuntimeVoltage(float value);
 bool QB_setTargetLimit(float value);
