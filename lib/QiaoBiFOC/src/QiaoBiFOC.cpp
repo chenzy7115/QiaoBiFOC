@@ -17,6 +17,10 @@
 #include "qiaobi_math.h"
 #include <Preferences.h>
 #include <esp_task_wdt.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/task.h>
+#include <cstdio>
 #include <cstring>
 
 /**
@@ -54,9 +58,83 @@ static bool g_watchdog_subscribed = false;
 static void qbLatchSafetyFault(const char* reason);
 float M0_target = 0.0f;   //!< M0 当前模式目标：力矩为 A，速度为 rad/s，位置为 rad
 float M1_target = 0.0f;   //!< M1 当前模式目标：力矩为 A，速度为 rad/s，位置为 rad
+
 namespace {
-void qbResetMotorState(int motor);
+struct QbTelemetryFrame {
+  uint32_t timestamp_ms;
+  float m0_current;
+  float m1_current;
+  double m0_angle;
+  float m0_velocity;
+  float m0_target;
+  double m1_angle;
+  float m1_velocity;
+  float m1_target;
+  bool extended;
+  bool faulted;
+};
+
+QueueHandle_t g_telemetry_queue = nullptr;
+TaskHandle_t g_telemetry_task = nullptr;
+
+void qbTelemetryTask(void*) {
+  QbTelemetryFrame frame = {};
+  char buffer[192];
+  for (;;) {
+    if (xQueueReceive(g_telemetry_queue, &frame, portMAX_DELAY) != pdTRUE) continue;
+    int length = 0;
+    if (frame.extended) {
+      length = snprintf(buffer, sizeof(buffer),
+                        "%lu,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%d\n",
+                        static_cast<unsigned long>(frame.timestamp_ms),
+                        frame.m0_current, frame.m1_current, frame.m0_angle,
+                        frame.m0_velocity, frame.m0_target, frame.m1_angle,
+                        frame.m1_velocity, frame.m1_target, frame.faulted ? 1 : 0);
+    } else {
+      length = snprintf(buffer, sizeof(buffer), "%.6f,%.6f,%.6f,%.6f,%.6f\n",
+                        frame.m0_current, frame.m1_current, frame.m0_angle,
+                        frame.m0_velocity, frame.m0_target);
+    }
+    if (length <= 0) continue;
+    const size_t count = static_cast<size_t>(length) < sizeof(buffer)
+                             ? static_cast<size_t>(length)
+                             : sizeof(buffer) - 1;
+    Serial.write(reinterpret_cast<const uint8_t*>(buffer), count);
+  }
 }
+
+bool qbEnsureTelemetryTask() {
+  if (g_telemetry_task != nullptr) return true;
+  if (g_telemetry_queue == nullptr) {
+    g_telemetry_queue = xQueueCreate(6, sizeof(QbTelemetryFrame));
+  }
+  if (g_telemetry_queue == nullptr) return false;
+  if (xTaskCreatePinnedToCore(qbTelemetryTask, "qb_telemetry", 4096, nullptr, 1,
+                              &g_telemetry_task, 0) != pdPASS) {
+    vQueueDelete(g_telemetry_queue);
+    g_telemetry_queue = nullptr;
+    g_telemetry_task = nullptr;
+    return false;
+  }
+  return true;
+}
+
+void qbPrintTelemetryDirect(const QbTelemetryFrame& frame) {
+  if (frame.extended) {
+    Serial.printf("%lu,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%d\n",
+                  static_cast<unsigned long>(frame.timestamp_ms),
+                  frame.m0_current, frame.m1_current, frame.m0_angle,
+                  frame.m0_velocity, frame.m0_target, frame.m1_angle,
+                  frame.m1_velocity, frame.m1_target, frame.faulted ? 1 : 0);
+  } else {
+    Serial.printf("%.6f,%.6f,%.6f,%.6f,%.6f\n", frame.m0_current,
+                  frame.m1_current, frame.m0_angle, frame.m0_velocity,
+                  frame.m0_target);
+  }
+}
+
+void qbResetMotorState(int motor);
+}  // namespace
 
 /** @brief 停止单路控制：清零目标、撤销该路闭环输出并复位控制状态。 */
 static void qbStopMotorTarget(int motor) {
@@ -561,8 +639,13 @@ String QB_serialReceiveUserCommand() {
                       static_cast<unsigned>(sizeof(buffer) - 1));
       } else {
         buffer[length] = '\0';
-        command = buffer;
-        if (command.length() > 0) QB_handleCommand(command.c_str());
+        if (strcmp(buffer, "PING") == 0) {
+          // 高频保活走无堆分配快路径，不进入完整命令解析。
+          QB_noteCommand();
+        } else {
+          command = buffer;
+          if (command.length() > 0) QB_handleCommand(command.c_str());
+        }
       }
       length = 0;
       dropping = false;
@@ -1333,19 +1416,31 @@ void QB_reportTelemetry() {
   static uint32_t count = 0;
   if (++count <= g_report_interval) return;
   count = 0;
-  const float m0_current = QB_M0_Current();
-  const float m1_current = QB_M1_Current();
-  const double m0_angle = QB_M0_Angle();
-  const float m0_velocity = QB_M0_Velocity();
+  QbTelemetryFrame frame = {};
+  frame.timestamp_ms = millis();
+  frame.m0_current = QB_M0_Current();
+  frame.m1_current = QB_M1_Current();
+  frame.m0_angle = QB_M0_Angle();
+  frame.m0_velocity = QB_M0_Velocity();
+  frame.m0_target = M0_target;
+  frame.extended = g_extended_stream;
+  frame.faulted = g_safety_fault;
   if (g_extended_stream) {
-    const double m1_angle = QB_M1_Angle();
-    const float m1_velocity = QB_M1_Velocity();
-    Serial.printf("%lu,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%d\n",
-                  static_cast<unsigned long>(millis()), m0_current, m1_current,
-                  m0_angle, m0_velocity, M0_target, m1_angle, m1_velocity, M1_target,
-                  g_safety_fault ? 1 : 0);
-  } else {
-    Serial.printf("%f,%f,%f,%f,%f\n", m0_current, m1_current, m0_angle,
-                  m0_velocity, M0_target);
+    frame.m1_angle = QB_M1_Angle();
+    frame.m1_velocity = QB_M1_Velocity();
+    frame.m1_target = M1_target;
   }
+  if (!qbEnsureTelemetryTask()) {
+    qbPrintTelemetryDirect(frame);
+    return;
+  }
+  if (xQueueSend(g_telemetry_queue, &frame, 0) != pdTRUE) {
+    QbTelemetryFrame discarded = {};
+    xQueueReceive(g_telemetry_queue, &discarded, 0);
+    xQueueSend(g_telemetry_queue, &frame, 0);
+  }
+}
+
+void QB_initTelemetry() {
+  (void)qbEnsureTelemetryTask();
 }

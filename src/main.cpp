@@ -24,6 +24,7 @@ void setup() {
   // 卡停 1 kHz 控制循环导致电机抖动；2048 字节可容纳整帧突发并由后台排空。
   Serial.setTxBufferSize(2048);
   Serial.begin(qiaobi_config::kSerialBaudRate);
+  QB_initTelemetry();
   Serial.println("QiaoBi FOC 启动：先检查接线、机械安全与驱动器参数");
 
   // 母线电压是 SVPWM 占空比计算的基准；参数非法时直接进入故障态。

@@ -74,6 +74,8 @@ void QB_initWatchdog();
 void QB_feedWatchdog();
 /** @brief 记录控制循环执行耗时与超载次数。 */
 void QB_recordCycleTime(uint32_t elapsed_us);
+/** @brief 创建后台遥测发送任务，避免浮点格式化阻塞控制循环。 */
+void QB_initTelemetry();
 /** @brief 按运行时配置输出默认五字段或扩展 CSV。 */
 void QB_reportTelemetry();
 

@@ -145,7 +145,7 @@ void QB_printConsoleHelp() {
   Serial.println("  TIMEOUT ON|OFF [ms]      串口失联停止；默认 OFF，默认超时 500 ms");
   Serial.println("  MODE0|MODE1 TORQUE|VEL|POS|VELPOS   默认 TORQUE");
   Serial.println("  STREAM ON|OFF|STD|EXT [loops]      默认 STD，默认 101 loops");
-  Serial.println("  GET / FAULT? / CLEAR");
+  Serial.println("  GET / PING / FAULT? / CLEAR");
   Serial.println("  CAL / ALIGN [0|1|ALL] / ZERO0|ZERO1（ZERO 前须 STOP）");
   Serial.println("  SAVE/LOAD [CONFIG|ALIGN] / FACTORY（NVS 操作前须 STOP）");
   Serial.println("注意：改 PID 或使能保护可能影响稳定性，请先用小目标并允许机构安全运动。");
@@ -242,6 +242,8 @@ void QB_handleCommand(const char* command) {
     // 同一轮循环内可能积压多条 GET（例如上位机心跳在上电期间累积）；
     // 逐条应答会以约 800 字节/条阻塞串口发送并卡停控制环，只保留一次最新应答。
     g_get_response_pending = true;
+  } else if (strcmp(name, "PING") == 0 && token_count == 1) {
+    // 静默保活：仅重置固件失联计时，不在控制循环里打印，避免串口阻塞。
   } else if (strcmp(name, "FAULT?") == 0) {
     const QiaoBiRuntimeSnapshot state = QB_runtimeSnapshot();
     Serial.printf("FAULTED=%s REASON=%s GUIDE=%s\n", state.faulted ? "1" : "0",
