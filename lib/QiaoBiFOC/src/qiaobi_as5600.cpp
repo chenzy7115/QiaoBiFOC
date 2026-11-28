@@ -7,7 +7,6 @@
  * See LICENSE and NOTICE for attribution and license terms.
  */
 #include "qiaobi_as5600.h"
-#include "Wire.h"
 #include <Arduino.h>
 #include "qiaobi_config.h"
 #include "qiaobi_math.h"
@@ -27,32 +26,24 @@ void QiaoBiAS5600::recordReadFailure() {
  * @brief 执行带返回值检查的 I²C 角度读取。
  * @param angle 读取成功时写入单圈机械角度，单位 rad
  * @return 通信成功且角度有效返回 true
+ * @note 单次 transmit_receive 完成 0x0C 寄存器写入 + 重复起始 + 2 字节读取。
  */
 bool QiaoBiAS5600::readAngleRad(float& angle) {
-  if (wire == nullptr) {
+  if (dev_handle == nullptr) {
     recordReadFailure();
     return false;
   }
 
-  // 先写入 0x0C 寄存器地址，再以重复起始条件连续读取两个字节。
-  wire->beginTransmission(qiaobi_config::kAs5600I2cAddress);
-  wire->write((uint8_t)0x0C);
-  if (wire->endTransmission(false) != 0) {
+  const uint8_t reg = 0x0C;
+  uint8_t raw[2] = {0, 0};
+  if (i2c_master_transmit_receive(dev_handle, &reg, 1, raw, 2,
+                                  qiaobi_config::kI2cTimeoutMs) != ESP_OK) {
     recordReadFailure();
     return false;
   }
 
-  if (wire->requestFrom(qiaobi_config::kAs5600I2cAddress, (uint8_t)2) != 2 ||
-      wire->available() < 2) {
-    while (wire->available()) wire->read();
-    recordReadFailure();
-    return false;
-  }
-
-  const uint8_t high_byte = wire->read();
-  const uint8_t low_byte = wire->read();
   // AS5600 角度为 12 位：高字节低 4 位 + 低字节全部 8 位。
-  const uint16_t raw_angle = (uint16_t(high_byte & 0x0F) << 8) | low_byte;
+  const uint16_t raw_angle = (uint16_t(raw[0] & 0x0F) << 8) | raw[1];
   angle = (float(raw_angle) / 4096.0f) * _2PI;
   if (!isfinite(angle)) {
     recordReadFailure();
@@ -78,26 +69,39 @@ QiaoBiAS5600::QiaoBiAS5600(int Mot_Num) {
 }
 
 /**
- * @brief 绑定 I²C 并等待编码器稳定，同时建立角度和速度的初始基准。
- * @param _wire 已配置 SDA/SCL/频率的 TwoWire 总线
+ * @brief 创建独立 I²C 总线与 AS5600 设备，等待编码器稳定并建立角度/速度初始基准。
+ * @param bus_num I²C 控制器编号（0/1，两路编码器必须不同）
+ * @param sda_pin SDA GPIO
+ * @param scl_pin SCL GPIO
+ * @param frequency_hz I²C 时钟，单位 Hz
  */
-bool QiaoBiAS5600::Sensor_init(TwoWire* _wire) {
+bool QiaoBiAS5600::Sensor_init(int bus_num, int sda_pin, int scl_pin, uint32_t frequency_hz) {
     consecutive_errors = 0;
     fault_latched = false;
     sensor_ready = false;
-    wire = _wire;
-    if (wire == nullptr) {
+    bus_handle = nullptr;
+    dev_handle = nullptr;
+
+    i2c_master_bus_config_t bus_cfg = {};
+    bus_cfg.i2c_port = bus_num;
+    bus_cfg.sda_io_num = (gpio_num_t)sda_pin;
+    bus_cfg.scl_io_num = (gpio_num_t)scl_pin;
+    bus_cfg.clk_source = I2C_CLK_SRC_DEFAULT;
+    bus_cfg.glitch_ignore_cnt = 7;
+    bus_cfg.flags.enable_internal_pullup = true;
+    if (i2c_new_master_bus(&bus_cfg, &bus_handle) != ESP_OK) {
       fault_latched = true;
       return false;
     }
 
-    // 默认 Wire 入口仍需 begin；已配置的独立总线重复 begin 不会改变引脚。
-    if (!wire->begin()) {
+    i2c_device_config_t dev_cfg = {};
+    dev_cfg.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+    dev_cfg.device_address = qiaobi_config::kAs5600I2cAddress;
+    dev_cfg.scl_speed_hz = frequency_hz;
+    if (i2c_master_bus_add_device(bus_handle, &dev_cfg, &dev_handle) != ESP_OK) {
       fault_latched = true;
       return false;
     }
-    // 放在 begin 之后，避免不同 Arduino-ESP32 版本重置总线超时设置。
-    wire->setTimeOut(qiaobi_config::kI2cTimeoutMs);
     delay(500);      // 等待 AS5600 上电稳定
 
     float first_angle = 0.0f;

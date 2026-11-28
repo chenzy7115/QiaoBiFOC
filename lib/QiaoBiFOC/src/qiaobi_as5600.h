@@ -10,19 +10,21 @@
 #define QIAOBI_AS5600_H
 
 #include <Arduino.h>
-#include "Wire.h"
+#include "driver/i2c_master.h"
 
 /**
  * @file qiaobi_as5600.h
  * @brief AS5600 磁编码器驱动，支持单圈读取、圈数累计和速度计算。
+ * @note 使用 IDF 新版 i2c_master 驱动：单次 transmit_receive 完成写寄存器+读数据，
+ *       相比 Arduino Wire（legacy 驱动）每次读取节省约 150 µs 事务开销。
  */
 class QiaoBiAS5600
 {
   public:
     /** @brief 构造编码器对象；Mot_Num 用于区分 M0/M1，当前引脚由 qiaobi_config.h 管理。 */
     QiaoBiAS5600(int Mot_Num);
-    /** @brief 绑定 I²C 总线并初始化角度、时间戳；成功返回 true。 */
-    bool Sensor_init(TwoWire* _wire = &Wire);
+    /** @brief 创建独立 I²C 总线并初始化角度、时间戳；成功返回 true。 */
+    bool Sensor_init(int bus_num, int sda_pin, int scl_pin, uint32_t frequency_hz);
     /** @brief 读取单圈角度并检测跨零圈数，应在每个 FOC 循环调用。 */
     void Sensor_update();
     /** @brief 获取累计机械角度，单位 rad；内部使用 double 降低长时间累计精度损失。 */
@@ -53,7 +55,8 @@ class QiaoBiAS5600
     int32_t full_rotations=0;              //!< 累计完整圈数
     double position_offset=0.0;           //!< ZERO 命令设置的位置参考偏移
     int32_t vel_full_rotations=0;          //!< 上次计算速度时的累计圈数
-    TwoWire* wire = nullptr;              //!< 当前编码器使用的 I²C 总线
+    i2c_master_bus_handle_t bus_handle = nullptr;  //!< 独立 I²C 总线句柄
+    i2c_master_dev_handle_t dev_handle = nullptr;  //!< AS5600 设备句柄
     uint8_t consecutive_errors=0;         //!< 连续 I²C 读取失败次数
     bool sensor_ready=false;              //!< 是否已完成初始化
     bool fault_latched=false;             //!< 通信故障锁存，需重启或重新初始化

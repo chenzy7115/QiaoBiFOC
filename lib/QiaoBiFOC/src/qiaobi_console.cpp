@@ -112,6 +112,15 @@ bool qbParseMotor(const char* token, int& motor) {
 }
 }  // namespace
 
+// GET 应答合并标志：一轮循环内多条 GET 只触发一次完整状态打印。
+static bool g_get_response_pending = false;
+
+void QB_flushPendingGet() {
+  if (!g_get_response_pending) return;
+  g_get_response_pending = false;
+  qbPrintGet(QB_runtimeSnapshot());
+}
+
 void QB_printStartupHelp() {
   const QiaoBiRuntimeSnapshot state = QB_runtimeSnapshot();
   if (state.modes[0] == QIAOBI_CONTROL_TORQUE && state.modes[1] == QIAOBI_CONTROL_TORQUE) {
@@ -230,7 +239,9 @@ void QB_handleCommand(const char* command) {
   if (strcmp(name, "HELP") == 0) {
     QB_printConsoleHelp();
   } else if (strcmp(name, "GET") == 0) {
-    qbPrintGet(QB_runtimeSnapshot());
+    // 同一轮循环内可能积压多条 GET（例如上位机心跳在上电期间累积）；
+    // 逐条应答会以约 800 字节/条阻塞串口发送并卡停控制环，只保留一次最新应答。
+    g_get_response_pending = true;
   } else if (strcmp(name, "FAULT?") == 0) {
     const QiaoBiRuntimeSnapshot state = QB_runtimeSnapshot();
     Serial.printf("FAULTED=%s REASON=%s GUIDE=%s\n", state.faulted ? "1" : "0",

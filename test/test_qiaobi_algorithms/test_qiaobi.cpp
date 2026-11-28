@@ -132,6 +132,25 @@ void test_velocity_uses_wrapped_turn_delta() {
   TEST_ASSERT_FLOAT_WITHIN(0.001f, 1000.0f, QB_mathCalculateVelocity(0, 1.0f, 0, 0.0f, 0));
 }
 
+void test_position_target_preserves_relative_offset_from_accumulated_angle() {
+  const float max_offset = 6283.18530718f;
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 29808.553f,
+                           QB_mathConstrainPositionTarget(29808.553f, 29807.553111, max_offset));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 6470.374f,
+                           QB_mathConstrainPositionTarget(6470.374f, 6469.373939, max_offset));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, -2.0f,
+                           QB_mathConstrainPositionTarget(-2.0f, -3.0, max_offset));
+}
+
+void test_position_target_clamps_to_current_angle_plus_or_minus_limit() {
+  const float max_offset = 6283.18530718f;
+  const double current_angle = 29807.553111;
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, static_cast<float>(current_angle + max_offset),
+                           QB_mathConstrainPositionTarget(40000.0f, current_angle, max_offset));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, static_cast<float>(current_angle - max_offset),
+                           QB_mathConstrainPositionTarget(20000.0f, current_angle, max_offset));
+}
+
 void test_svpwm_rejects_invalid_inputs() {
   float duties[3] = {};
   TEST_ASSERT_FALSE(QB_computeSvpwmDuties(NAN, 0.0f, 12.6f, duties));
@@ -154,6 +173,8 @@ int main() {
   RUN_TEST(test_clarke_park_q_axis_values);
   RUN_TEST(test_angle_wrap_counts_forward_and_reverse_turns);
   RUN_TEST(test_velocity_uses_wrapped_turn_delta);
+  RUN_TEST(test_position_target_preserves_relative_offset_from_accumulated_angle);
+  RUN_TEST(test_position_target_clamps_to_current_angle_plus_or_minus_limit);
   RUN_TEST(test_svpwm_rejects_invalid_inputs);
   return UNITY_END();
 }

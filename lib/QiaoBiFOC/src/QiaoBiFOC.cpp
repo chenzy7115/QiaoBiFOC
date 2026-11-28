@@ -98,8 +98,6 @@ QiaoBiPIDController current_loop_M1 = QiaoBiPIDController(qiaobi_config::kDefaul
 // 两路编码器分别绑定独立 I²C 控制器，避免共用总线造成地址/时序冲突。
 QiaoBiAS5600 S0 = QiaoBiAS5600(0);
 QiaoBiAS5600 S1 = QiaoBiAS5600(1);
-TwoWire S0_I2C = TwoWire(qiaobi_config::kM0I2cBus);
-TwoWire S1_I2C = TwoWire(qiaobi_config::kM1I2cBus);
 
 #define _SQRT3 1.73205080757f    //!< √3，用于 SVPWM 有效矢量时间
 #define _1_SQRT3 0.57735026919f  //!< 1/√3，用于 Clarke 变换
@@ -320,6 +318,34 @@ static void qbLatchSafetyFault(const char* reason) {
 }
 
 /**
+ * @brief 释放复位期间可能拉住 SDA 的 I²C 从机。
+ * @note ESP32 在 I²C 读取中途复位（如烧录）时，AS5600 可能停在发送中途并拉低 SDA；
+ *       主机复位不会释放它。这里 bit-bang 最多 9 个 SCL 脉冲让从机走完剩余位，
+ *       再补一个 STOP 条件使总线回到空闲，随后才交给 Wire 驱动。
+ */
+static void qbI2cBusRecover(int sda_pin, int scl_pin) {
+  pinMode(sda_pin, INPUT_PULLUP);
+  pinMode(scl_pin, OUTPUT_OPEN_DRAIN);
+  digitalWrite(scl_pin, HIGH);
+  delayMicroseconds(5);
+  for (int i = 0; i < 9 && digitalRead(sda_pin) == LOW; ++i) {
+    digitalWrite(scl_pin, LOW);
+    delayMicroseconds(5);
+    digitalWrite(scl_pin, HIGH);
+    delayMicroseconds(5);
+  }
+  pinMode(sda_pin, OUTPUT_OPEN_DRAIN);
+  digitalWrite(sda_pin, LOW);
+  delayMicroseconds(5);
+  digitalWrite(scl_pin, HIGH);
+  delayMicroseconds(5);
+  digitalWrite(sda_pin, HIGH);
+  delayMicroseconds(5);
+  pinMode(sda_pin, INPUT);
+  pinMode(scl_pin, INPUT);
+}
+
+/**
  * @brief 初始化双电机运行所需的全部外设。
  * @param power_supply 实际驱动器母线电压，单位 V，用于占空比换算和速度环限幅
  * @note 两路电流采样各校准 1000 次，因此初始化会有约 2 s 延时。
@@ -353,21 +379,21 @@ void QB_Vbus(float power_supply) {
   g_pwm_ready = true;
   Serial.println("完成PWM初始化设置");
 
-  // 固定 ADC 衰减，保证 3.3 V 量程假设与模拟读数配置一致。
-  analogSetAttenuation(ADC_11db);
-  analogReadResolution(qiaobi_config::kAdcResolutionBits);
+  // ADC 衰减/位宽在 QiaoBiCurrentSense::configureADCInline 中按通道直接配置，
+  // 不再使用 Arduino analogRead 全局设置。
 
   // 使用两个独立 I²C 总线初始化两路 AS5600，任一路失败都禁止运行。
-  const bool bus0_started = S0_I2C.begin(qiaobi_config::kM0I2cSdaPin,
-                                        qiaobi_config::kM0I2cSclPin,
-                                        qiaobi_config::kI2cFrequencyHz);
-  const bool bus1_started = S1_I2C.begin(qiaobi_config::kM1I2cSdaPin,
-                                        qiaobi_config::kM1I2cSclPin,
-                                        qiaobi_config::kI2cFrequencyHz);
-  S0_I2C.setTimeOut(qiaobi_config::kI2cTimeoutMs);
-  S1_I2C.setTimeOut(qiaobi_config::kI2cTimeoutMs);
-  const bool encoder0_ok = bus0_started && S0.Sensor_init(&S0_I2C);
-  const bool encoder1_ok = bus1_started && S1.Sensor_init(&S1_I2C);
+  // 先做总线恢复，释放烧录/复位中途可能拉住 SDA 的从机。
+  qbI2cBusRecover(qiaobi_config::kM0I2cSdaPin, qiaobi_config::kM0I2cSclPin);
+  qbI2cBusRecover(qiaobi_config::kM1I2cSdaPin, qiaobi_config::kM1I2cSclPin);
+  const bool encoder0_ok = S0.Sensor_init(qiaobi_config::kM0I2cBus,
+                                          qiaobi_config::kM0I2cSdaPin,
+                                          qiaobi_config::kM0I2cSclPin,
+                                          qiaobi_config::kI2cFrequencyHz);
+  const bool encoder1_ok = S1.Sensor_init(qiaobi_config::kM1I2cBus,
+                                          qiaobi_config::kM1I2cSdaPin,
+                                          qiaobi_config::kM1I2cSclPin,
+                                          qiaobi_config::kI2cFrequencyHz);
   if (!encoder0_ok || !encoder1_ok) {
     qbLatchSafetyFault("编码器初始化失败");
     return;
@@ -550,6 +576,8 @@ String QB_serialReceiveUserCommand() {
       }
     }
   }
+  // 本轮积压的 GET 只应答一次，避免突发状态打印阻塞发送并卡停控制环。
+  QB_flushPendingGet();
   return command;
 }
 
@@ -851,13 +879,16 @@ void qbRestoreRuntimeDefaults() {
 
 bool QB_setTarget(int motor, float target, bool* clamped) {
   if (motor < 0 || motor > 1 || !isfinite(target) || g_safety_fault) return false;
-  float command_limit = g_target_limit;
+  float applied = _constrain(target, -g_target_limit, g_target_limit);
   if (g_modes[motor] == QIAOBI_CONTROL_VELOCITY) {
-    command_limit = qiaobi_config::kMaxAllowedVelocityRadS;
-  } else if (g_modes[motor] == QIAOBI_CONTROL_POSITION || g_modes[motor] == QIAOBI_CONTROL_VELOCITY_POSITION) {
-    command_limit = qiaobi_config::kMaxAllowedPositionRad;
+    applied = _constrain(target, -qiaobi_config::kMaxAllowedVelocityRadS,
+                         qiaobi_config::kMaxAllowedVelocityRadS);
+  } else if (g_modes[motor] == QIAOBI_CONTROL_POSITION ||
+             g_modes[motor] == QIAOBI_CONTROL_VELOCITY_POSITION) {
+    const double current_angle = motor == 0 ? QB_M0_Angle() : QB_M1_Angle();
+    applied = QB_mathConstrainPositionTarget(target, current_angle,
+                                              qiaobi_config::kMaxAllowedPositionRad);
   }
-  const float applied = _constrain(target, -command_limit, command_limit);
   if (clamped != nullptr) *clamped = fabs(applied - target) > 1.0e-6f;
   if (motor == 0) M0_target = applied;
   else M1_target = applied;

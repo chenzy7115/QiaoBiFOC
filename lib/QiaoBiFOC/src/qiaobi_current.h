@@ -10,11 +10,14 @@
 #define QIAOBI_CURRENT_H
 
 #include <Arduino.h>
+#include "esp_adc/adc_oneshot.h"
 
 /**
  * @file qiaobi_current.h
  * @brief 双路低侧采样电流检测，支持两相或三相 ADC 输入。
  * @note 当前工程只连接 A/B 相，C 相引脚由 qiaobi_config.h 标记为未连接。
+ *       直接使用 IDF adc_oneshot 驱动并缓存通道，绕过 Arduino analogRead
+ *       每次调用的引脚查找与 periman 锁开销（1 kHz 环每周期 4 次读取）。
  */
 class QiaoBiCurrentSense
 {
@@ -49,6 +52,9 @@ class QiaoBiCurrentSense
     float gain_c;                 //!< C 相最终换算系数，未连接时为 0
   private:
     int _Mot_Num;                 //!< 电机编号
+    adc_channel_t chan_a = ADC_CHANNEL_0;  //!< A 相缓存 ADC 通道
+    adc_channel_t chan_b = ADC_CHANNEL_0;  //!< B 相缓存 ADC 通道
+    adc_channel_t chan_c = ADC_CHANNEL_0;  //!< C 相缓存 ADC 通道（未连接时不使用）
 };
 
 #endif

@@ -43,3 +43,11 @@ float QB_mathCalculateVelocity(int32_t rotations, float angle, int32_t previous_
   return (static_cast<float>(rotations - previous_rotations) * kTwoPi +
           (angle - previous_angle)) / Ts;
 }
+
+float QB_mathConstrainPositionTarget(float target, double current_angle, float max_offset) {
+  const double minimum = current_angle - max_offset;
+  const double maximum = current_angle + max_offset;
+  if (static_cast<double>(target) < minimum) return static_cast<float>(minimum);
+  if (static_cast<double>(target) > maximum) return static_cast<float>(maximum);
+  return target;
+}

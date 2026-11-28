@@ -17,5 +17,6 @@ float QB_mathCalculateIq(float current_a, float current_b, float angle_el);
 void QB_mathUpdateWrappedAngle(float previous, float current, int32_t& full_rotations);
 float QB_mathCalculateVelocity(int32_t rotations, float angle, int32_t previous_rotations,
                            float previous_angle, uint32_t elapsed_us);
+float QB_mathConstrainPositionTarget(float target, double current_angle, float max_offset);
 
 #endif

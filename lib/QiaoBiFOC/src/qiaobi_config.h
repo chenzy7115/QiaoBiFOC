@@ -48,7 +48,7 @@ constexpr uint8_t kM1I2cBus = 1;                //!< M1 编码器使用的 I²C 
 constexpr int kM1I2cSdaPin = 23;                  //!< M1 编码器 SDA GPIO
 constexpr int kM1I2cSclPin = 5;                   //!< M1 编码器 SCL GPIO
 constexpr uint8_t kAs5600I2cAddress = 0x36;       //!< 两路 AS5600 的 7 位 I²C 地址
-constexpr uint32_t kI2cFrequencyHz = 400000;     //!< 编码器 I²C 时钟，单位 Hz
+constexpr uint32_t kI2cFrequencyHz = 1000000;    //!< 编码器 I²C 时钟，单位 Hz；AS5600 上限 1 MHz
 constexpr uint8_t kEncoderMaxConsecutiveErrors = 20; //!< 单路编码器连续读取失败上限
 constexpr uint32_t kI2cTimeoutMs = 20;          //!< 单次编码器 I²C 操作超时
 
@@ -111,7 +111,7 @@ constexpr float kMaxAllowedPidGain = 100000.0f;
 constexpr float kMaxAllowedPidRamp = 1.0e9f;
 constexpr float kMaxAllowedVoltageV = 60.0f;
 constexpr float kMaxAllowedVelocityRadS = 100000.0f;
-constexpr float kMaxAllowedPositionRad = 6283.18530718f; //!< 位置目标绝对边界，1000 圈
+constexpr float kMaxAllowedPositionRad = 6283.18530718f; //!< 位置目标相对当前位置的最大偏移，1000 圈
 constexpr uint32_t kMinReportIntervalLoops = 1;
 constexpr uint32_t kMaxReportIntervalLoops = 10000;
 constexpr uint32_t kMinCommandTimeoutMs = 20;
