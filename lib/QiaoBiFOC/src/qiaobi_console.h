@@ -59,7 +59,7 @@ bool QB_isFaulted();
 /** @brief 刷新串口活动时间，供可选失联停止保护使用；每条完整命令均刷新。 */
 void QB_noteCommand();
 
-/** 处理一条已去除换行的串口命令；裸浮点数继续作为双电机共享目标。 */
+/** 处理一条已去除换行的串口命令；裸浮点数继续作为双电机共享目标。GET/FAULT? 可选 nonce 原样回显。 */
 void QB_handleCommand(const char* command);
 /** @brief 每轮循环最多输出一次 GET 应答，合并同一批积压的重复 GET。 */
 void QB_flushPendingGet();

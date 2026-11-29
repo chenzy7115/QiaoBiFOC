@@ -43,6 +43,18 @@ bool qbParseIntegerToken(const char* text, long& value) {
   return end != text && *end == '\0';
 }
 
+bool qbParseNonce(const char* text, uint32_t& value) {
+  if (text == nullptr || *text < '1' || *text > '9' || strlen(text) > 10) return false;
+  for (const char* p = text; *p != '\0'; ++p) {
+    if (*p < '0' || *p > '9') return false;
+  }
+  char* end = nullptr;
+  const unsigned long parsed = strtoul(text, &end, 10);
+  if (end == text || *end != '\0' || parsed > 4294967295UL) return false;
+  value = static_cast<uint32_t>(parsed);
+  return true;
+}
+
 const char* qbTargetUnit(QiaoBiControlMode mode) {
   return mode == QIAOBI_CONTROL_TORQUE ? "A" : (mode == QIAOBI_CONTROL_VELOCITY ? "rad/s" : "rad");
 }
@@ -114,10 +126,14 @@ bool qbParseMotor(const char* token, int& motor) {
 
 // GET 应答合并标志：一轮循环内多条 GET 只触发一次完整状态打印。
 static bool g_get_response_pending = false;
+static uint32_t g_get_response_nonce = 0;
 
 void QB_flushPendingGet() {
   if (!g_get_response_pending) return;
   g_get_response_pending = false;
+  const uint32_t nonce = g_get_response_nonce;
+  g_get_response_nonce = 0;
+  if (nonce != 0) Serial.printf("GET %lu\n", static_cast<unsigned long>(nonce));
   qbPrintGet(QB_runtimeSnapshot());
 }
 
@@ -145,7 +161,7 @@ void QB_printConsoleHelp() {
   Serial.println("  TIMEOUT ON|OFF [ms]      串口失联停止；默认 OFF，默认超时 500 ms");
   Serial.println("  MODE0|MODE1 TORQUE|VEL|POS|VELPOS   默认 TORQUE");
   Serial.println("  STREAM ON|OFF|STD|EXT [loops]      默认 STD，默认 101 loops");
-  Serial.println("  GET / PING / FAULT? / CLEAR");
+  Serial.println("  GET [nonce] / PING / FAULT? [nonce] / CLEAR");
   Serial.println("  CAL / ALIGN [0|1|ALL] / ZERO0|ZERO1（ZERO 前须 STOP）");
   Serial.println("  SAVE/LOAD [CONFIG|ALIGN] / FACTORY（NVS 操作前须 STOP）");
   Serial.println("注意：改 PID 或使能保护可能影响稳定性，请先用小目标并允许机构安全运动。");
@@ -246,15 +262,38 @@ void QB_handleCommand(const char* command) {
   if (strcmp(name, "HELP") == 0) {
     QB_printConsoleHelp();
   } else if (strcmp(name, "GET") == 0) {
+    if (token_count == 1) {
+      g_get_response_nonce = 0;
+    } else if (token_count == 2 && qbParseNonce(tokens[1], g_get_response_nonce)) {
+      // 同轮合并时仅回显最后一个 nonce，调用方必须保证恢复请求单条在途。
+    } else {
+      Serial.println("ERR GET nonce 必须为 1 至 10 位十进制整数");
+      return;
+    }
     // 同一轮循环内可能积压多条 GET（例如上位机心跳在上电期间累积）；
     // 逐条应答会以约 800 字节/条阻塞串口发送并卡停控制环，只保留一次最新应答。
     g_get_response_pending = true;
   } else if (strcmp(name, "PING") == 0 && token_count == 1) {
     // 静默保活：仅重置固件失联计时，不在控制循环里打印，避免串口阻塞。
   } else if (strcmp(name, "FAULT?") == 0) {
+    if (token_count != 1 && token_count != 2) {
+      Serial.println("ERR FAULT? nonce 必须为 1 至 10 位十进制整数");
+      return;
+    }
+    uint32_t nonce = 0;
+    if (token_count == 2 && !qbParseNonce(tokens[1], nonce)) {
+      Serial.println("ERR FAULT? nonce 必须为 1 至 10 位十进制整数");
+      return;
+    }
     const QiaoBiRuntimeSnapshot state = QB_runtimeSnapshot();
-    Serial.printf("FAULTED=%s REASON=%s GUIDE=%s\n", state.faulted ? "1" : "0",
-                  state.fault_reason, state.recovery_guide);
+    if (nonce != 0) {
+      Serial.printf("FAULT? %lu FAULTED=%s REASON=%s GUIDE=%s\n",
+                    static_cast<unsigned long>(nonce), state.faulted ? "1" : "0",
+                    state.fault_reason, state.recovery_guide);
+    } else {
+      Serial.printf("FAULTED=%s REASON=%s GUIDE=%s\n", state.faulted ? "1" : "0",
+                    state.fault_reason, state.recovery_guide);
+    }
   } else if (strcmp(name, "STOP") == 0 && token_count == 1) {
     const bool ok = QB_stopMotor(0) && QB_stopMotor(1);
     Serial.println(ok ? "M0/M1 已停止（位置模式保留当前坐标并撤销输出）"
