@@ -25,7 +25,7 @@ void setup() {
   Serial.setTxBufferSize(2048);
   Serial.begin(qiaobi_config::kSerialBaudRate);
   QB_initTelemetry();
-  Serial.println("QiaoBi FOC 启动：先检查接线、机械安全与驱动器参数");
+  Serial.println("QiaoBi FOC startup: check wiring, mechanical safety, and driver parameters first");
 
   // 母线电压是 SVPWM 占空比计算的基准；参数非法时直接进入故障态。
   QB_Vbus(qiaobi_config::kPowerSupplyVoltage);
@@ -36,7 +36,7 @@ void setup() {
   bool loaded_config = false;
   if (qiaobi_config::kAutoLoadConfig) loaded_config = QB_loadConfig();
   if (qiaobi_config::kSkipAlignIfSaved) {
-    if (!QB_loadAlignment()) Serial.println("未找到有效对齐数据，继续执行上电对齐");
+    if (!QB_loadAlignment()) Serial.println("No valid alignment data found; continuing with power-on alignment");
   }
 
   // 参数已从 NVS 恢复时不得再被编译期默认 PID 覆盖。
@@ -54,7 +54,7 @@ void setup() {
 
   // 统一执行驱动器、PWM、编码器和电流采样初始化；失败时不进入控制循环。
   if (!QB_prepareRun()) {
-    Serial.println("上电自检或对齐失败，未进入控制循环");
+    Serial.println("Power-on self-test or alignment failed; control loop not started");
     return;
   }
 

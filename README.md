@@ -203,7 +203,7 @@ STOP\n        # 停止两路控制；位置模式下不会回到绝对零点
 | `VP1/VI1/VD1/VR1/VL1 <值>` | M1 速度环 P/I/D/ramp/limit |
 | `AP1/AI1/AD1/AR1/AL1 <值>` | M1 角度环 P/I/D/ramp/limit |
 | `LIMIT <A>` | 两路目标绝对限幅；必须小于两路 OC 阈值 |
-| `VB <V>` | 在线修正母线电压，并同步更新电流环输出限幅（速度环限幅跟随 `LIMIT`） |
+| `VB <V>` | 在线设置母线电压配置值，并同步更新电流环输出限幅（速度环限幅跟随 `LIMIT`）；不是电压采样校准 |
 | `OC0/OC1 <A>` | 分路原始相电流过流阈值，必须高于目标限幅 |
 | `MAXVEL0/MAXVEL1 <rad/s>` | 分路超速保护；`0` 关闭，默认关闭 |
 | `TIMEOUT ON/OFF [ms]` | 运行时开启/关闭失联停止，允许 20–60000 ms |
@@ -211,7 +211,7 @@ STOP\n        # 停止两路控制；位置模式下不会回到绝对零点
 | `M0/M1 <目标>`、`T <目标>`、裸数字 | 设置分路/双路目标；位置模式的 `0` 走安全停止而非绝对位置限幅 |
 | `STOP`、`M0/M1 0` | 独立/全部停止；位置模式目标保留为当前累计角并撤销输出，不回绝对零点 |
 | `STREAM STD/EXT/ON/OFF [loops]` | 遥测格式、开关和上报间隔（1–10000 loops） |
-| `GET [nonce]` | 查询目标、PID、限幅、故障、流配置和周期耗时；可选 uint32 nonce 会在完整 GET 块前原样回显 |
+| `GET [nonce]` | 查询目标、PID、限幅、故障、流配置和周期耗时；首行返回 `VBUS=NA`（当前硬件未测母线）与配置 `VB`；PID 行以 `M0/M1` 显式标明电机；可选 uint32 nonce 会在完整 GET 块前原样回显 |
 | `PING` | 静默保活：仅重置失联计时，无应答输出；接收端走快路径，适合高频心跳 |
 | `FAULT? [nonce]` | 查询锁存原因与恢复指引；可选 uint32 nonce 会在应答前回显，供上位机建立恢复顺序屏障 |
 | `CLEAR` | 非编码器故障且编码器健康时显式清锁存；随后自动重新对齐 |
@@ -222,7 +222,9 @@ STOP\n        # 停止两路控制；位置模式下不会回到绝对零点
 | `LOAD [CONFIG/ALIGN]` | 两路已停止且校验通过后加载；加载对齐还要求两路编码器健康 |
 | `FACTORY` | 两路已停止时删除 NVS 数据并恢复默认运行参数，随后重新对齐 |
 
-`nonce` 必须为 `1–4294967295` 的十进制整数，不允许前导零、符号或额外参数。普通 `GET`/`FAULT?` 继续兼容；设备重启或 TIMEOUT/STREAM 恢复时，上位机使用 nonce 拒绝旧应答。同一固件循环内多个 GET 会合并输出，并只回显最后一个 nonce。
+`nonce` 必须为 `1–4294967295` 的十进制整数，不允许前导零、符号或额外参数。普通 `GET`/`FAULT?` 继续兼容；设备重启或 TIMEOUT/STREAM 恢复时，上位机使用 nonce 拒绝旧应答。同一固件循环内多个 GET 会合并为一次输出：若已有 pending nonce，后到的裸 GET 不会将其清零，后到的不同 nonce 也不会覆盖第一个；若 pending 请求原本为裸 GET，后到的 nonce 可将其升级。后续未被合并应答确认的请求由上位机超时结算。
+
+GET 首行格式为 `VBUS=NA V VB=<配置电压> V TARGET_LIMIT=<电流限幅> A TIMEOUT=<ON/OFF>/<毫秒> ms`。当前固件没有母线电压采样通道，`VBUS=NA` 明确表示未测量；`VB` 是用于 SVPWM 和电流环限幅的配置值。参数写入确认必须使用 `VB`，不得把配置值当作实测电压。PID 行格式为 `M0/M1 CURRENT|VELOCITY|ANGLE P=… I=… D=… RAMP=… LIMIT=…`，电机身份不能省略，即使两路参数完全相同也不能按文本去重。旧固件可能只返回数值型 `VBUS` 且没有 `VB`，也可能输出不带电机身份的 PID 行；当前桌面会禁止修改 `VB` 或提高 `LIMIT`，对身份歧义的 PID 快照拒绝作为控制权威状态、禁用控制并请求 STOP。请同时更新固件与上位机。
 
 示例：
 
@@ -338,7 +340,7 @@ FAULT?
 - `READY=1`、`FAULTED=0`；
 - 两路模式均为 `TORQUE`；
 - 电流零偏和机械对齐已完成；
-- `GET` 中的母线电压、目标限幅、过流阈值与硬件一致；
+- `GET` 中的配置 `VB`、目标限幅、过流阈值与硬件设置一致；`VBUS=NA` 不表示实测电压；
 - `GET` 中的 `CYCLE(max/avg)` 是单轮控制代码执行耗时，应明显小于 1000 us，且 `OVERRUN` 不持续增长；
 
 然后分别验证两路方向：
@@ -649,7 +651,7 @@ lib/QiaoBiFOC/src/qiaobi_config.h
 | 常量 | 用途 |
 | --- | --- |
 | `kEnablePin` / `kEnableActiveLevel` | 驱动器使能引脚和有效电平 |
-| `kPowerSupplyVoltage` | 实际母线电压，影响占空比换算和电流环限幅 |
+| `kPowerSupplyVoltage` | 母线电压配置值（非实测），影响占空比换算和电流环限幅 |
 | `kM0PwmPins` / `kM1PwmPins` | 两路电机 PWM 引脚 |
 | `kM0PwmChannels` / `kM1PwmChannels` | 两路 LEDC 通道 |
 | `kPwmFrequencyHz` / `kPwmResolutionBits` | PWM 频率和分辨率 |

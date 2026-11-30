@@ -203,14 +203,14 @@ Commands are case-insensitive and must end with a newline. `HELP` prints the sam
 | `VP1/VI1/VD1/VR1/VL1 <value>` | M1 velocity-loop P/I/D/ramp/limit |
 | `AP1/AI1/AD1/AR1/AL1 <value>` | M1 angle-loop P/I/D/ramp/limit |
 | `LIMIT <A>` | Absolute target limit for both motors; must be below both overcurrent thresholds |
-| `VB <V>` | Corrects bus voltage online and updates the current-loop output limit (velocity-loop limit follows `LIMIT`) |
+| `VB <V>` | Configures the bus-voltage value online and updates current-loop output limiting (velocity-loop limit follows `LIMIT`); this is not voltage-sampling calibration |
 | `OC0/OC1 <A>` | Per-motor raw phase-current overcurrent threshold; must exceed the target limit |
 | `MAXVEL0/MAXVEL1 <rad/s>` | Per-motor overspeed protection; `0` disables it, disabled by default |
 | `TIMEOUT ON/OFF [ms]` | Enables/disables connection-loss stopping at runtime; accepts 20–60000 ms |
 | `MODE0/MODE1 TORQUE/VEL/POS/VELPOS` | Changes the control mode per motor. Position mode holds the current position on entry; torque/velocity mode clears the target and resets the PID |
 | `STREAM STD/EXT/ON/OFF [loops]` | Telemetry format, enable state, and report interval (1–10000 loops) |
-| `GET` | Queries targets, PIDs, limits, faults, stream configuration, and cycle timing |
-| `FAULT?` | Queries the latched reason and recovery guidance |
+| `GET [nonce]` | Queries targets, PIDs, limits, faults, stream configuration and cycle timing; the first line returns `VBUS=NA` (not measured on this hardware) and configured `VB`; PID lines explicitly identify `M0/M1`; an optional uint32 nonce is echoed before the complete GET block |
+| `FAULT? [nonce]` | Queries the latched reason and recovery guidance; an optional uint32 nonce is echoed before the response as a recovery-order barrier |
 | `CLEAR` | Explicitly clears a non-encoder fault when the encoder is healthy; realignment follows |
 | `CAL` | Recalibrates current offsets when both motors are stopped and fault-free |
 | `ALIGN [0/1/ALL]` | Repeats mechanical alignment for the specified motor(s); both by default |
@@ -218,6 +218,8 @@ Commands are case-insensitive and must end with a newline. `HELP` prints the sam
 | `SAVE [CONFIG/ALIGN]` | When both motors are stopped, saves control parameters and/or alignment plus current offsets; disables the driver before writing flash |
 | `LOAD [CONFIG/ALIGN]` | Loads when both motors are stopped and validation succeeds. Loading alignment also requires both encoders to be healthy |
 | `FACTORY` | When both motors are stopped, deletes NVS data, restores default runtime parameters, and realigns |
+
+A `nonce` must be a decimal uint32 from 1 to 4294967295, without leading zeros, signs, or extra arguments. Plain `GET`/`FAULT?` remain compatible with the current firmware; restart and TIMEOUT/STREAM recovery use nonces to reject stale replies. Multiple GET requests in one firmware loop are coalesced into one response: an existing pending nonce is preserved when a later bare GET arrives and is not replaced by a later nonce; a pending bare GET can be upgraded by an arriving nonce. Requests not covered by the merged response time out on the desktop.
 
 Example:
 
@@ -229,6 +231,8 @@ MODE0 VEL\n
 M0 1.0\n       # Velocity mode: rad/s, not A
 MODE0 TORQUE\n # Return to torque mode; M0 target is cleared automatically
 ```
+
+The first GET line is `VBUS=NA V VB=<configured voltage> V TARGET_LIMIT=<current limit> A TIMEOUT=<ON/OFF>/<milliseconds> ms`. The current firmware has no bus-voltage sensing channel, so `VBUS=NA` explicitly means not measured; `VB` is the configured value used for SVPWM and current-loop limiting. Parameter-write confirmation must use `VB`, never treat the configured value as a measurement. PID lines use `M0/M1 CURRENT|VELOCITY|ANGLE P=… I=… D=… RAMP=… LIMIT=…`; motor identity must be explicit and identical M0/M1 values must not be deduplicated by text. Older firmware may return numeric `VBUS` without `VB`, or PID lines without motor identity. The current desktop forbids `VB` changes and increasing `LIMIT`; an identity-ambiguous PID snapshot is rejected as authoritative state, control is disabled, and STOP is requested. Update firmware and desktop together.
 
 Out-of-range parameters return `ERR` and leave the original value unchanged. PID changes reset the corresponding controller. Verify stability with a small target first.
 
@@ -646,7 +650,7 @@ Common modifications:
 | Constant | Purpose |
 | --- | --- |
 | `kEnablePin` / `kEnableActiveLevel` | Driver enable pin and active level |
-| `kPowerSupplyVoltage` | Actual bus voltage; affects duty conversion and current-loop limiting |
+| `kPowerSupplyVoltage` | Configured bus voltage (not measured); affects duty conversion and current-loop limiting |
 | `kM0PwmPins` / `kM1PwmPins` | PWM pins for both motors |
 | `kM0PwmChannels` / `kM1PwmChannels` | LEDC channels for both motors |
 | `kPwmFrequencyHz` / `kPwmResolutionBits` | PWM frequency and resolution |

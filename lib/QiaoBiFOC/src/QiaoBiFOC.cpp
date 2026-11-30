@@ -316,7 +316,7 @@ void QB_M1_setPwm(float Ua, float Ub, float Uc) {
 void QB_M0_setTorque(float Uq, float angle_el) {
   float duties[3] = {0.0f, 0.0f, 0.0f};
   if (!QB_computeSvpwmDuties(Uq, angle_el, voltage_power_supply, duties)) {
-    qbLatchSafetyFault("SVPWM 输入无效");
+    qbLatchSafetyFault("Invalid SVPWM input");
     QB_M0_setPwm(0.0f, 0.0f, 0.0f);
     return;
   }
@@ -328,7 +328,7 @@ void QB_M0_setTorque(float Uq, float angle_el) {
 void QB_M1_setTorque(float Uq, float angle_el) {
   float duties[3] = {0.0f, 0.0f, 0.0f};
   if (!QB_computeSvpwmDuties(Uq, angle_el, voltage_power_supply, duties)) {
-    qbLatchSafetyFault("SVPWM 输入无效");
+    qbLatchSafetyFault("Invalid SVPWM input");
     QB_M1_setPwm(0.0f, 0.0f, 0.0f);
     return;
   }
@@ -382,21 +382,21 @@ static void qbLatchSafetyFault(const char* reason) {
   if (g_safety_fault) return;
   g_safety_fault = true;
   g_safety_fault_reason = reason;
-  if (strstr(reason, "过流") != nullptr) {
-    g_safety_recovery_guide = "先 STOP/断电，检查短路、带载与 OC 阈值；排除后重新上电或发送 CLEAR";
-  } else if (strstr(reason, "编码器") != nullptr) {
-    g_safety_recovery_guide = "断电检查编码器供电、SDA/SCL、上拉与地址；重新上电初始化";
-  } else if (strstr(reason, "对齐") != nullptr) {
-    g_safety_recovery_guide = "断电检查极对数、相序和机械卡滞，允许安全转动后再上电或 ALIGN";
-  } else if (strstr(reason, "电流采样") != nullptr || strstr(reason, "SVPWM") != nullptr) {
-    g_safety_recovery_guide = "断电检查 ADC、采样电阻、运放增益与母线电压参数";
+  if (strstr(reason, "overcurrent") != nullptr) {
+    g_safety_recovery_guide = "STOP/power off first; check for short circuits, load, and the OC threshold; after resolving the fault, power cycle or send CLEAR";
+  } else if (strstr(reason, "encoder") != nullptr) {
+    g_safety_recovery_guide = "Power off and check encoder power, SDA/SCL wiring, pull-ups, and address; power cycle to reinitialize";
+  } else if (strstr(reason, "alignment") != nullptr) {
+    g_safety_recovery_guide = "Power off and check pole pairs, phase sequence, and mechanical binding; allow safe rotation, then power cycle or use ALIGN";
+  } else if (strstr(reason, "current sensing") != nullptr || strstr(reason, "SVPWM") != nullptr) {
+    g_safety_recovery_guide = "Power off and check the ADC, shunt resistors, amplifier gain, and bus voltage settings";
   } else {
-    g_safety_recovery_guide = "先断电排除异常，确认机械安全后重新上电；可用 FAULT? 再次查询";
+    g_safety_recovery_guide = "Power off and resolve the abnormal condition; confirm mechanical safety before powering on again; use FAULT? to query again";
   }
   qbStopTargets();
   g_system_ready = false;
   QB_disable();
-  Serial.printf("安全故障：%s\n恢复指引：%s\n", reason, g_safety_recovery_guide);
+  Serial.printf("SAFETY FAULT: %s\nRECOVERY GUIDE: %s\n", reason, g_safety_recovery_guide);
 }
 
 /**
@@ -438,7 +438,7 @@ void QB_Vbus(float power_supply) {
   digitalWrite(qiaobi_config::kEnablePin, !qiaobi_config::kEnableActiveLevel);
 
   if (!isfinite(power_supply) || power_supply <= 0.0f) {
-    qbLatchSafetyFault("母线电压参数无效");
+    qbLatchSafetyFault("Invalid bus voltage parameter");
     return;
   }
   voltage_power_supply = power_supply;
@@ -459,7 +459,7 @@ void QB_Vbus(float power_supply) {
   QB_M0_setPwm(0.0f, 0.0f, 0.0f);
   QB_M1_setPwm(0.0f, 0.0f, 0.0f);
   g_pwm_ready = true;
-  Serial.println("完成PWM初始化设置");
+  Serial.println("PWM initialization complete");
 
   // ADC 衰减/位宽在 QiaoBiCurrentSense::configureADCInline 中按通道直接配置，
   // 不再使用 Arduino analogRead 全局设置。
@@ -477,10 +477,10 @@ void QB_Vbus(float power_supply) {
                                           qiaobi_config::kM1I2cSclPin,
                                           qiaobi_config::kI2cFrequencyHz);
   if (!encoder0_ok || !encoder1_ok) {
-    qbLatchSafetyFault("编码器初始化失败");
+    qbLatchSafetyFault("encoder initialization failed");
     return;
   }
-  Serial.println("编码器加载完毕");
+  Serial.println("Encoder initialization complete");
 
   // 速度环限幅跟随目标电流限幅，避免积分饱和；电流环限制在 SVPWM 线性区内。
   vel_loop_M0 = QiaoBiPIDController(qiaobi_config::kDefaultVelocityP, qiaobi_config::kDefaultVelocityI, qiaobi_config::kDefaultVelocityD, qiaobi_config::kDefaultVelocityRamp, qiaobi_config::kMaxTargetCurrentA);
@@ -523,7 +523,7 @@ static bool qbAlignmentCurrentWithinLimit(QiaoBiCurrentSense& current_sense, flo
  */
 bool QB_M0_alignSensor(int _PP, int _DIR) {
   if (g_safety_fault || !S0.isHealthy() || _PP <= 0 || (_DIR != 1 && _DIR != -1)) {
-    qbLatchSafetyFault("M0 对齐参数或编码器异常");
+    qbLatchSafetyFault("M0 alignment parameters or encoder fault");
     return false;
   }
   M0_PP = _PP;
@@ -535,12 +535,12 @@ bool QB_M0_alignSensor(int _PP, int _DIR) {
   const double movement = fabs(S0.getAngle() - angle_before);
   if (!S0.isHealthy() || !qbAlignmentCurrentWithinLimit(CS_M0, g_over_current_limit[0]) ||
       movement > qiaobi_config::kAlignMaxMovementRad) {
-    qbLatchSafetyFault("M0 对齐失败");
+    qbLatchSafetyFault("M0 alignment failed");
     return false;
   }
   S0_zero_electric_angle = QB_M0_electricalAngle();
   QB_M0_setTorque(0, _3PI_2);
-  Serial.print("M0 0电角度：");
+  Serial.print("M0 zero electrical angle: ");
   Serial.println(S0_zero_electric_angle);
   g_aligned[0] = true;
   return true;
@@ -549,7 +549,7 @@ bool QB_M0_alignSensor(int _PP, int _DIR) {
 /** @brief M1 编码器对齐流程：施加力矩、检查通信与电流、记录零电角度后撤去力矩。 */
 bool QB_M1_alignSensor(int _PP, int _DIR) {
   if (g_safety_fault || !S1.isHealthy() || _PP <= 0 || (_DIR != 1 && _DIR != -1)) {
-    qbLatchSafetyFault("M1 对齐参数或编码器异常");
+    qbLatchSafetyFault("M1 alignment parameters or encoder fault");
     return false;
   }
   M1_PP = _PP;
@@ -561,12 +561,12 @@ bool QB_M1_alignSensor(int _PP, int _DIR) {
   const double movement = fabs(S1.getAngle() - angle_before);
   if (!S1.isHealthy() || !qbAlignmentCurrentWithinLimit(CS_M1, g_over_current_limit[1]) ||
       movement > qiaobi_config::kAlignMaxMovementRad) {
-    qbLatchSafetyFault("M1 对齐失败");
+    qbLatchSafetyFault("M1 alignment failed");
     return false;
   }
   S1_zero_electric_angle = QB_M1_electricalAngle();
   QB_M1_setTorque(0, _3PI_2);
-  Serial.print("M1 0电角度：");
+  Serial.print("M1 zero electrical angle: ");
   Serial.println(S1_zero_electric_angle);
   g_aligned[1] = true;
   return true;
@@ -639,7 +639,7 @@ String QB_serialReceiveUserCommand() {
     const char in_char = (char)Serial.read();
     if (in_char == '\n') {
       if (dropping) {
-        Serial.printf("ERR 命令超过 %u 字节，已丢弃至换行\n",
+        Serial.printf("ERR command exceeds %u bytes; discarded through newline\n",
                       static_cast<unsigned>(sizeof(buffer) - 1));
       } else {
         buffer[length] = '\0';
@@ -743,7 +743,7 @@ void QB_runFOC() {
 
   // 编码器连续读取失败达到阈值后锁存故障，立即封锁 PWM。
   if (!S0.isHealthy() || !S1.isHealthy()) {
-    qbLatchSafetyFault("编码器通信故障");
+    qbLatchSafetyFault("encoder communication fault");
     return;
   }
 
@@ -754,7 +754,7 @@ void QB_runFOC() {
   const float peaks[2] = {peak0a > peak0b ? peak0a : peak0b,
                           peak1a > peak1b ? peak1a : peak1b};
   if (!isfinite(peaks[0]) || !isfinite(peaks[1])) {
-    qbLatchSafetyFault("电流采样异常");
+    qbLatchSafetyFault("current sensing fault");
     return;
   }
 
@@ -766,7 +766,7 @@ void QB_runFOC() {
         overcurrent_cycles[motor]++;
       }
       if (overcurrent_cycles[motor] >= qiaobi_config::kOverCurrentDebounceCycles) {
-        qbLatchSafetyFault(motor == 0 ? "M0 软件过流保护" : "M1 软件过流保护");
+        qbLatchSafetyFault(motor == 0 ? "M0 software overcurrent protection" : "M1 software overcurrent protection");
         return;
       }
     } else {
@@ -776,9 +776,9 @@ void QB_runFOC() {
 
   // 超速保护默认关闭；只有显式设置阈值时才每周期计算速度。
   if (g_max_velocity[0] > 0.0f && fabs(QB_M0_Velocity()) > g_max_velocity[0]) {
-    qbLatchSafetyFault("M0 超速保护");
+    qbLatchSafetyFault("M0 overspeed protection");
   } else if (g_max_velocity[1] > 0.0f && fabs(QB_M1_Velocity()) > g_max_velocity[1]) {
-    qbLatchSafetyFault("M1 超速保护");
+    qbLatchSafetyFault("M1 overspeed protection");
   }
 }
 
@@ -1099,7 +1099,8 @@ bool QB_setReportConfig(bool enabled, bool extended, uint32_t interval_loops) {
 
 QiaoBiRuntimeSnapshot QB_runtimeSnapshot() {
   QiaoBiRuntimeSnapshot state = {};
-  state.vbus = voltage_power_supply;
+  state.vbus = NAN;
+  state.configured_voltage = voltage_power_supply;
   state.target_limit = g_target_limit;
   memcpy(state.over_current_limit, g_over_current_limit, sizeof(state.over_current_limit));
   memcpy(state.max_velocity, g_max_velocity, sizeof(state.max_velocity));
@@ -1144,7 +1145,7 @@ bool QB_calibrateCurrentOffsets() {
   if (g_safety_fault || !qbTargetsAreStopped()) return false;
   const bool was_enabled = g_driver_enabled;
   QB_disable();
-  Serial.println("开始电流零偏校准：请确认机械无负载且驱动器已禁用");
+  Serial.println("Starting current offset calibration: confirm the mechanism is unloaded and the driver is disabled");
   CS_M0.init();
   CS_M1.init();
   if (!isfinite(CS_M0.offset_ia) || !isfinite(CS_M0.offset_ib) ||
@@ -1153,11 +1154,11 @@ bool QB_calibrateCurrentOffsets() {
       CS_M0.offset_ib < 0.0f || CS_M0.offset_ib > qiaobi_config::kAdcReferenceVoltage ||
       CS_M1.offset_ia < 0.0f || CS_M1.offset_ia > qiaobi_config::kAdcReferenceVoltage ||
       CS_M1.offset_ib < 0.0f || CS_M1.offset_ib > qiaobi_config::kAdcReferenceVoltage) {
-    qbLatchSafetyFault("电流零偏校准异常");
+    qbLatchSafetyFault("current offset calibration failed");
     return false;
   }
   qbRestoreDriverIfNeeded(was_enabled);
-  Serial.println("电流零偏校准完成；SAVE ALIGN 可同时保存零偏与零电角度");
+  Serial.println("Current offset calibration complete; SAVE ALIGN saves both offsets and zero electrical angles");
   return true;
 }
 
@@ -1401,10 +1402,10 @@ void QB_initWatchdog() {
   if (result == ESP_OK) result = esp_task_wdt_add(nullptr);
   if (result == ESP_OK || result == ESP_ERR_INVALID_STATE) {
     g_watchdog_subscribed = true;
-    Serial.printf("loopTask 看门狗已启用：%lu s\n",
+    Serial.printf("loopTask watchdog enabled: %lu s\n",
                   static_cast<unsigned long>(qiaobi_config::kWatchdogTimeoutS));
   } else {
-    Serial.printf("看门狗启用失败：%s\n", esp_err_to_name(result));
+    Serial.printf("Watchdog initialization failed: %s\n", esp_err_to_name(result));
   }
 }
 

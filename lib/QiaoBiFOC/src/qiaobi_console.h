@@ -30,6 +30,7 @@ struct QiaoBiPidSnapshot {
 
 struct QiaoBiRuntimeSnapshot {
   float vbus;
+  float configured_voltage;
   float target_limit;
   float over_current_limit[2];
   float max_velocity[2];
@@ -61,7 +62,7 @@ void QB_noteCommand();
 
 /** 处理一条已去除换行的串口命令；裸浮点数继续作为双电机共享目标。GET/FAULT? 可选 nonce 原样回显。 */
 void QB_handleCommand(const char* command);
-/** @brief 每轮循环最多输出一次 GET 应答，合并同一批积压的重复 GET。 */
+/** @brief 每轮循环最多输出一次 GET 应答；合并时保留已有 nonce，后续裸 GET 不得将其清零。 */
 void QB_flushPendingGet();
 void QB_printStartupHelp();
 void QB_printConsoleHelp();

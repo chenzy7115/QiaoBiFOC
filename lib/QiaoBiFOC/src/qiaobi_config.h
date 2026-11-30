@@ -22,7 +22,7 @@ namespace qiaobi_config {
 // GPIO12 是 ESP32 的 strapping 引脚（MTDI），硬件上必须保证复位期间为低电平。
 constexpr int kEnablePin = 12;                    //!< 两路驱动器共用使能 GPIO
 constexpr uint8_t kEnableActiveLevel = HIGH;       //!< 使能有效电平；低有效时改为 LOW
-constexpr float kPowerSupplyVoltage = 12.6f;       //!< 驱动器母线电压，单位 V
+constexpr float kPowerSupplyVoltage = 12.6f;       //!< 驱动器母线电压配置值，单位 V；非实测采样
 constexpr int kM0PolePairs = 7;                    //!< M0 电机磁极对数
 constexpr int kM0Direction = 1;                    //!< M0 编码器/电机方向符号，1 或 -1
 constexpr int kM1PolePairs = 7;                    //!< M1 电机磁极对数

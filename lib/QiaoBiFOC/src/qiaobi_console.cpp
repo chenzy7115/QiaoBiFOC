@@ -9,6 +9,7 @@
 // GNU General Public License：串口控制台实现，兼容原裸浮点数目标协议。
 #include "qiaobi_console.h"
 #include "qiaobi_config.h"
+#include "qiaobi_get_merge.h"
 
 #include <cmath>
 #include <cstdio>
@@ -62,15 +63,15 @@ const char* qbTargetUnit(QiaoBiControlMode mode) {
 void qbPrintTargetResponse(int motor, float applied, bool clamped) {
   const char* unit = qbTargetUnit(QB_runtimeSnapshot().modes[motor]);
   if (clamped) {
-    Serial.printf("M%d 目标已限幅为 %.4f %s\n", motor, applied, unit);
+    Serial.printf("M%d target clamped to %.4f %s\n", motor, applied, unit);
   } else {
-    Serial.printf("M%d 目标 %.4f %s\n", motor, applied, unit);
+    Serial.printf("M%d target %.4f %s\n", motor, applied, unit);
   }
 }
 
-void qbPrintPid(const char* name, const QiaoBiPidSnapshot& pid) {
-  Serial.printf("%s P=%.5g I=%.5g D=%.5g RAMP=%.5g LIMIT=%.5g\n",
-                name, pid.p, pid.i, pid.d, pid.ramp, pid.limit);
+void qbPrintPid(int motor, const char* name, const QiaoBiPidSnapshot& pid) {
+  Serial.printf("M%d %s P=%.5g I=%.5g D=%.5g RAMP=%.5g LIMIT=%.5g\n",
+                motor, name, pid.p, pid.i, pid.d, pid.ramp, pid.limit);
 }
 
 const char* qbModeName(QiaoBiControlMode mode) {
@@ -83,9 +84,17 @@ const char* qbModeName(QiaoBiControlMode mode) {
 }
 
 void qbPrintGet(const QiaoBiRuntimeSnapshot& state) {
-  Serial.printf("VBUS=%.4f V TARGET_LIMIT=%.4f A TIMEOUT=%s/%lu ms\n",
-                state.vbus, state.target_limit, state.timeout_enabled ? "ON" : "OFF",
-                static_cast<unsigned long>(state.timeout_ms));
+  if (!isfinite(state.vbus)) {
+    Serial.printf("VBUS=NA V VB=%.4f V TARGET_LIMIT=%.4f A TIMEOUT=%s/%lu ms\n",
+                  state.configured_voltage, state.target_limit,
+                  state.timeout_enabled ? "ON" : "OFF",
+                  static_cast<unsigned long>(state.timeout_ms));
+  } else {
+    Serial.printf("VBUS=%.4f V VB=%.4f V TARGET_LIMIT=%.4f A TIMEOUT=%s/%lu ms\n",
+                  state.vbus, state.configured_voltage, state.target_limit,
+                  state.timeout_enabled ? "ON" : "OFF",
+                  static_cast<unsigned long>(state.timeout_ms));
+  }
   for (int motor = 0; motor < 2; ++motor) {
     Serial.printf("M%d TARGET=%.5f %s MODE=%s ACTIVE=%s OC=%.4f A MAXVEL=%s",
                   motor, state.targets[motor], qbTargetUnit(state.modes[motor]),
@@ -96,9 +105,9 @@ void qbPrintGet(const QiaoBiRuntimeSnapshot& state) {
       Serial.printf("%.4f rad/s", state.max_velocity[motor]);
     }
     Serial.println();
-    qbPrintPid("CURRENT", state.current_pid[motor]);
-    qbPrintPid("VELOCITY", state.velocity_pid[motor]);
-    qbPrintPid("ANGLE", state.angle_pid[motor]);
+    qbPrintPid(motor, "CURRENT", state.current_pid[motor]);
+    qbPrintPid(motor, "VELOCITY", state.velocity_pid[motor]);
+    qbPrintPid(motor, "ANGLE", state.angle_pid[motor]);
   }
   Serial.printf("READY=%s ENABLED=%s FAULTED=%s REASON=%s\n",
                 state.ready ? "1" : "0", state.enabled ? "1" : "0",
@@ -140,31 +149,31 @@ void QB_flushPendingGet() {
 void QB_printStartupHelp() {
   const QiaoBiRuntimeSnapshot state = QB_runtimeSnapshot();
   if (state.modes[0] == QIAOBI_CONTROL_TORQUE && state.modes[1] == QIAOBI_CONTROL_TORQUE) {
-    Serial.println("就绪：裸数字=双电机共享目标(A)，0=停止；HELP 查看命令。");
-    Serial.println("独立控制：M0 <A> / M1 <A>；在线调参：P0 <值> / I0 <值>；FAULT? 查询故障。");
+    Serial.println("READY: a bare number sets the shared target for both motors (A); 0 stops; type HELP for commands.");
+    Serial.println("Independent control: M0 <A> / M1 <A>; online tuning: P0 <value> / I0 <value>; use FAULT? to query faults.");
     return;
   }
-  Serial.println("就绪：裸数字=按两路当前模式设置目标，0=停止（位置模式不回零）；HELP 查看命令。");
-  Serial.printf("当前模式：M0=%s M1=%s；独立控制使用 M0/M1 <目标>。\n",
+  Serial.println("READY: a bare number sets targets using each motor's current mode; 0 stops (position mode does not return to zero); type HELP for commands.");
+  Serial.printf("Current modes: M0=%s M1=%s; use M0/M1 <target> for independent control.\n",
                 qbModeName(state.modes[0]), qbModeName(state.modes[1]));
 }
 
 void QB_printConsoleHelp() {
-  Serial.println("命令帮助（不区分大小写，参数以空格分隔）：");
-  Serial.println("  <数值> / T <数值>       按两路当前模式设置目标；默认力矩模式单位 A，0 停止");
-  Serial.println("  M0 <数值> / M1 <数值>    独立设置目标：力矩 A、速度 rad/s、位置 rad");
-  Serial.println("  STOP / M0 0 / M1 0            停止；位置模式保留当前坐标并撤销输出，不回绝对零点");
-  Serial.println("  P0/P1、I0/I1、D0/D1、R0/R1 <值>  电流环 P/I/D/输出变化率");
-  Serial.println("  VP0/VI0/VD0/VR0/VL0 <值>、AP0/AI0/AD0/AR0/AL0 <值>  M0 速度/角度环");
-  Serial.println("  VP1/VI1/VD1/VR1/VL1 <值>、AP1/AI1/AD1/AR1/AL1 <值>  M1 速度/角度环");
+  Serial.println("Command help (case-insensitive, arguments separated by spaces):");
+  Serial.println("  <number> / T <number>       Set targets for both motors using their current modes; default torque units are A; 0 stops");
+  Serial.println("  M0 <number> / M1 <number>    Set one motor target: torque A, velocity rad/s, position rad");
+  Serial.println("  STOP / M0 0 / M1 0            Stop; position mode holds the current coordinate and removes output without returning to absolute zero");
+  Serial.println("  P0/P1, I0/I1, D0/D1, R0/R1 <value>  Current-loop P/I/D/output ramp");
+  Serial.println("  VP0/VI0/VD0/VR0/VL0 <value>, AP0/AI0/AD0/AR0/AL0 <value>  M0 velocity/angle loops");
+  Serial.println("  VP1/VI1/VD1/VR1/VL1 <value>, AP1/AI1/AD1/AR1/AL1 <value>  M1 velocity/angle loops");
   Serial.println("  LIMIT <A> / VB <V> / OC0|OC1 <A> / MAXVEL0|MAXVEL1 <rad/s|0>");
-  Serial.println("  TIMEOUT ON|OFF [ms]      串口失联停止；默认 OFF，默认超时 500 ms");
-  Serial.println("  MODE0|MODE1 TORQUE|VEL|POS|VELPOS   默认 TORQUE");
-  Serial.println("  STREAM ON|OFF|STD|EXT [loops]      默认 STD，默认 101 loops");
+  Serial.println("  TIMEOUT ON|OFF [ms]      Stop on serial timeout; default OFF, default timeout 500 ms");
+  Serial.println("  MODE0|MODE1 TORQUE|VEL|POS|VELPOS   Default TORQUE");
+  Serial.println("  STREAM ON|OFF|STD|EXT [loops]      Default STD, default 101 loops");
   Serial.println("  GET [nonce] / PING / FAULT? [nonce] / CLEAR");
-  Serial.println("  CAL / ALIGN [0|1|ALL] / ZERO0|ZERO1（ZERO 前须 STOP）");
-  Serial.println("  SAVE/LOAD [CONFIG|ALIGN] / FACTORY（NVS 操作前须 STOP）");
-  Serial.println("注意：改 PID 或使能保护可能影响稳定性，请先用小目标并允许机构安全运动。");
+  Serial.println("  CAL / ALIGN [0|1|ALL] / ZERO0|ZERO1 (STOP before ZERO)");
+  Serial.println("  SAVE/LOAD [CONFIG|ALIGN] / FACTORY (STOP before NVS operations)");
+  Serial.println("WARNING: PID changes or enabling protection may affect stability; start with small targets and allow safe mechanical motion.");
 }
 
 void QB_reportFaultIfDue() {
@@ -177,7 +186,7 @@ void QB_reportFaultIfDue() {
   const uint32_t now = millis();
   if (last_report_ms == 0 || static_cast<uint32_t>(now - last_report_ms) >=
                                 qiaobi_config::kFaultReportIntervalMs) {
-    Serial.printf("故障锁存：%s\n恢复指引：%s\n", state.fault_reason,
+    Serial.printf("Fault latched: %s\nRecovery guide: %s\n", state.fault_reason,
                   state.recovery_guide);
     last_report_ms = now;
   }
@@ -192,23 +201,23 @@ void QB_printTelemetryHeader() {
     Serial.print(qbTargetUnit(state.modes[1]));
     Serial.println("),fault");
   } else if (state.modes[0] == QIAOBI_CONTROL_TORQUE) {
-    Serial.println("M0电流(A),M1电流(A),M0累计角度(rad),M0速度(rad/s),目标电流(A)");
+    Serial.println("M0_current(A),M1_current(A),M0_accumulated_angle(rad),M0_velocity(rad/s),target_current(A)");
   } else {
-    Serial.printf("M0电流(A),M1电流(A),M0累计角度(rad),M0速度(rad/s),M0目标(%s)\n",
+    Serial.printf("M0_current(A),M1_current(A),M0_accumulated_angle(rad),M0_velocity(rad/s),M0_target(%s)\n",
                   qbTargetUnit(state.modes[0]));
   }
 }
 
 void QB_handleCommand(const char* command) {
   if (command == nullptr || *command == '\0') {
-    Serial.println("ERR 空命令；裸数字设置双电机目标，HELP 查看帮助");
+    Serial.println("ERR empty command; use a bare number to set both motor targets, or type HELP for help");
     return;
   }
 
   char copy[qiaobi_config::kSerialCommandBufferSize];
   const size_t length = strlen(command);
   if (length >= sizeof(copy)) {
-    Serial.println("ERR 命令过长；HELP 查看帮助");
+    Serial.println("ERR command too long; type HELP for help");
     return;
   }
   QB_noteCommand();
@@ -227,7 +236,7 @@ void QB_handleCommand(const char* command) {
   float numeric = 0.0f;
   if (token_count == 1 && qbParseFloatToken(tokens[0], numeric)) {
     if (QB_isFaulted()) {
-      Serial.println("ERR 故障锁存中，目标命令已拒绝；FAULT? 查看原因");
+      Serial.println("ERR target command rejected while a fault is latched; use FAULT? for the reason");
       return;
     }
     bool clamped0 = false;
@@ -235,7 +244,7 @@ void QB_handleCommand(const char* command) {
     const bool ok0 = applyTarget(0, numeric, &clamped0);
     const bool ok1 = applyTarget(1, numeric, &clamped1);
     if (!ok0 || !ok1) {
-      Serial.println("ERR 目标设置失败");
+      Serial.println("ERR failed to set target");
       return;
     }
     if (!clamped0) Serial.println(QB_getTarget(0));
@@ -246,14 +255,14 @@ void QB_handleCommand(const char* command) {
   }
 
   if (token_count == 0 || token_count > 6) {
-    Serial.println("ERR 参数过多；HELP 查看帮助");
+    Serial.println("ERR too many arguments; type HELP for help");
     return;
   }
   const char* name = tokens[0];
   auto requireValue = [&]() -> float {
     float value = 0.0f;
     if (token_count != 2 || !qbParseFloatToken(tokens[1], value)) {
-      Serial.printf("ERR %s 需要一个有限数值；HELP 查看帮助\n", name);
+      Serial.printf("ERR %s requires a finite numeric value; type HELP for help\n", name);
       return NAN;
     }
     return value;
@@ -262,27 +271,29 @@ void QB_handleCommand(const char* command) {
   if (strcmp(name, "HELP") == 0) {
     QB_printConsoleHelp();
   } else if (strcmp(name, "GET") == 0) {
-    if (token_count == 1) {
-      g_get_response_nonce = 0;
-    } else if (token_count == 2 && qbParseNonce(tokens[1], g_get_response_nonce)) {
-      // 同轮合并时仅回显最后一个 nonce，调用方必须保证恢复请求单条在途。
-    } else {
-      Serial.println("ERR GET nonce 必须为 1 至 10 位十进制整数");
+    uint32_t incoming_nonce = 0;
+    if (token_count == 2) {
+      if (!qbParseNonce(tokens[1], incoming_nonce)) {
+        Serial.println("ERR GET nonce must be a decimal integer with 1 to 10 digits");
+        return;
+      }
+    } else if (token_count != 1) {
+      Serial.println("ERR GET nonce must be a decimal integer with 1 to 10 digits");
       return;
     }
-    // 同一轮循环内可能积压多条 GET（例如上位机心跳在上电期间累积）；
-    // 逐条应答会以约 800 字节/条阻塞串口发送并卡停控制环，只保留一次最新应答。
+    QB_mergeGetNonce(g_get_response_pending, incoming_nonce, g_get_response_nonce);
+    // 同一轮循环内可能积压多条 GET；只输出一次，并保留首个待确认 nonce。
     g_get_response_pending = true;
   } else if (strcmp(name, "PING") == 0 && token_count == 1) {
     // 静默保活：仅重置固件失联计时，不在控制循环里打印，避免串口阻塞。
   } else if (strcmp(name, "FAULT?") == 0) {
     if (token_count != 1 && token_count != 2) {
-      Serial.println("ERR FAULT? nonce 必须为 1 至 10 位十进制整数");
+      Serial.println("ERR FAULT? nonce must be a decimal integer with 1 to 10 digits");
       return;
     }
     uint32_t nonce = 0;
     if (token_count == 2 && !qbParseNonce(tokens[1], nonce)) {
-      Serial.println("ERR FAULT? nonce 必须为 1 至 10 位十进制整数");
+      Serial.println("ERR FAULT? nonce must be a decimal integer with 1 to 10 digits");
       return;
     }
     const QiaoBiRuntimeSnapshot state = QB_runtimeSnapshot();
@@ -296,13 +307,13 @@ void QB_handleCommand(const char* command) {
     }
   } else if (strcmp(name, "STOP") == 0 && token_count == 1) {
     const bool ok = QB_stopMotor(0) && QB_stopMotor(1);
-    Serial.println(ok ? "M0/M1 已停止（位置模式保留当前坐标并撤销输出）"
-                      : "ERR 停止命令失败");
+    Serial.println(ok ? "M0/M1 stopped (position mode holds current coordinates and removes output)"
+                      : "ERR stop command failed");
   } else if ((strcmp(name, "M0") == 0 || strcmp(name, "M1") == 0 ||
               strcmp(name, "T") == 0) && token_count == 2) {
     float target = NAN;
     if (!qbParseFloatToken(tokens[1], target) || QB_isFaulted()) {
-      Serial.println("ERR 目标必须是有限数值，且故障锁存时不能设置");
+      Serial.println("ERR target must be a finite number and cannot be set while a fault is latched");
       return;
     }
     bool clamped0 = false;
@@ -314,7 +325,7 @@ void QB_handleCommand(const char* command) {
       ok = applyTarget(0, target, &clamped0) && applyTarget(1, target, &clamped1);
     }
     if (!ok) {
-      Serial.println("ERR 目标设置失败");
+      Serial.println("ERR failed to set target");
       return;
     }
     if (strcmp(name, "M0") == 0) qbPrintTargetResponse(0, QB_getTarget(0), clamped0);
@@ -345,7 +356,7 @@ void QB_handleCommand(const char* command) {
                      : (name[0] == 'V' ? 1 : 2);
     const char field = loop == 0 ? name[0] : name[1];
     if (!QB_setRuntimePid(motor, loop, field, value)) {
-      Serial.printf("ERR %s 值超出安全范围或当前故障中\n", name);
+      Serial.printf("ERR %s is outside the safe range or a fault is active\n", name);
       return;
     }
     Serial.printf("%s = %.6g\n", name, value);
@@ -361,26 +372,26 @@ void QB_handleCommand(const char* command) {
     if (strcmp(name, "OC1") == 0) ok = QB_setOverCurrentLimit(1, value);
     if (strcmp(name, "MAXVEL0") == 0) ok = QB_setMaxVelocity(0, value);
     if (strcmp(name, "MAXVEL1") == 0) ok = QB_setMaxVelocity(1, value);
-    Serial.println(ok ? "OK" : "ERR 数值超出范围，或过流阈值必须高于目标限幅");
+    Serial.println(ok ? "OK" : "ERR value is outside the allowed range, or the overcurrent threshold must be above the target limit");
   } else if (strcmp(name, "TIMEOUT") == 0 && (token_count == 2 || token_count == 3)) {
     bool enabled = false;
     if (strcmp(tokens[1], "ON") == 0) enabled = true;
     else if (strcmp(tokens[1], "OFF") != 0) {
-      Serial.println("ERR TIMEOUT 后应使用 ON 或 OFF");
+      Serial.println("ERR TIMEOUT must be followed by ON or OFF");
       return;
     }
     uint32_t timeout_ms = qiaobi_config::kSerialCommandTimeoutMs;
     if (token_count == 3) {
       long parsed = 0;
       if (!qbParseIntegerToken(tokens[2], parsed)) {
-        Serial.println("ERR 超时时间必须是整数毫秒");
+        Serial.println("ERR timeout must be an integer number of milliseconds");
         return;
       }
       timeout_ms = static_cast<uint32_t>(parsed);
     }
     Serial.println(QB_setTimeout(enabled, timeout_ms)
                        ? (enabled ? "TIMEOUT ON" : "TIMEOUT OFF")
-                       : "ERR 超时时间超出允许范围");
+                       : "ERR timeout is outside the allowed range");
   } else if ((strcmp(name, "MODE0") == 0 || strcmp(name, "MODE1") == 0) && token_count == 2) {
     const int motor = strcmp(name, "MODE0") == 0 ? 0 : 1;
     QiaoBiControlMode mode = QIAOBI_CONTROL_TORQUE;
@@ -390,14 +401,14 @@ void QB_handleCommand(const char* command) {
     else if (strcmp(tokens[1], "POS") == 0) mode = QIAOBI_CONTROL_POSITION;
     else if (strcmp(tokens[1], "VELPOS") == 0) mode = QIAOBI_CONTROL_VELOCITY_POSITION;
     else valid = false;
-    Serial.println(valid && QB_setControlMode(motor, mode) ? "OK" : "ERR 模式无效或系统未就绪");
+    Serial.println(valid && QB_setControlMode(motor, mode) ? "OK" : "ERR invalid mode or system not ready");
   } else if (strcmp(name, "STREAM") == 0 && (token_count == 2 || token_count == 3)) {
     bool enabled = true;
     bool extended = QB_runtimeSnapshot().extended_stream;
     if (strcmp(tokens[1], "OFF") == 0) enabled = false;
     else if (strcmp(tokens[1], "ON") != 0 && strcmp(tokens[1], "STD") != 0 &&
              strcmp(tokens[1], "EXT") != 0) {
-      Serial.println("ERR STREAM 后应使用 ON/OFF/STD/EXT");
+      Serial.println("ERR STREAM must be followed by ON/OFF/STD/EXT");
       return;
     }
     if (strcmp(tokens[1], "EXT") == 0) extended = true;
@@ -406,35 +417,35 @@ void QB_handleCommand(const char* command) {
     if (token_count == 3) {
       long parsed = 0;
       if (!qbParseIntegerToken(tokens[2], parsed)) {
-        Serial.println("ERR 上报间隔必须是整数循环数");
+        Serial.println("ERR report interval must be an integer number of loops");
         return;
       }
       loops = static_cast<uint32_t>(parsed);
     }
     if (!QB_setReportConfig(enabled, extended, loops)) {
-      Serial.println("ERR 上报间隔超出范围 1–10000");
+      Serial.println("ERR report interval is outside the allowed range 1-10000");
       return;
     }
     if (enabled) QB_printTelemetryHeader();
     Serial.println("OK");
   } else if (strcmp(name, "CLEAR") == 0 && token_count == 1) {
-    Serial.println(QB_requestClearFault() ? "CLEAR 已接受：将重新执行对齐" : "ERR 当前不允许清除故障");
+    Serial.println(QB_requestClearFault() ? "CLEAR accepted: alignment will run again" : "ERR CLEAR is not allowed in the current state");
   } else if (strcmp(name, "CAL") == 0 && token_count == 1) {
-    Serial.println(QB_calibrateCurrentOffsets() ? "电流零偏校准完成" : "ERR 校准前必须停止并排除故障");
+    Serial.println(QB_calibrateCurrentOffsets() ? "Current offset calibration complete" : "ERR stop and clear all faults before calibration");
   } else if (strcmp(name, "ALIGN") == 0 && token_count <= 2) {
     int motor = 2;
     if (token_count == 2) {
       if (strcmp(tokens[1], "ALL") == 0) motor = 2;
       else if (!qbParseMotor(tokens[1], motor)) {
-        Serial.println("ERR ALIGN 后应使用 0、1 或 ALL");
+        Serial.println("ERR ALIGN must be followed by 0, 1, or ALL");
         return;
       }
     }
-    Serial.println(QB_alignRuntime(motor) ? "对齐完成" : "ERR 对齐失败，已停机");
+    Serial.println(QB_alignRuntime(motor) ? "Alignment complete" : "ERR alignment failed; motion stopped");
   } else if ((strcmp(name, "ZERO0") == 0 || strcmp(name, "ZERO1") == 0) && token_count == 1) {
     Serial.println(QB_zeroPosition(strcmp(name, "ZERO0") == 0 ? 0 : 1)
-                       ? "位置零点已设置"
-                       : "ERR 设置零点前必须 STOP，且系统已就绪");
+                       ? "Position zero set"
+                       : "ERR STOP and ensure the system is ready before setting zero");
   } else if ((strcmp(name, "SAVE") == 0 || strcmp(name, "LOAD") == 0) && token_count <= 2) {
     const bool save = strcmp(name, "SAVE") == 0;
     bool alignment = false;
@@ -443,7 +454,7 @@ void QB_handleCommand(const char* command) {
     else if (strcmp(tokens[1], "CONFIG") == 0) config = true;
     else if (strcmp(tokens[1], "ALIGN") == 0) alignment = true;
     else {
-      Serial.println("ERR SAVE/LOAD 后应使用 CONFIG、ALIGN 或不带参数");
+      Serial.println("ERR SAVE/LOAD must be followed by CONFIG, ALIGN, or no argument");
       return;
     }
     bool ok = true;
@@ -451,10 +462,10 @@ void QB_handleCommand(const char* command) {
     if (save && alignment) ok = QB_saveAlignment() && ok;
     if (!save && config) ok = QB_loadConfig();
     if (!save && alignment) ok = QB_loadAlignment();
-    Serial.println(ok ? "OK" : "ERR NVS 操作失败、数据校验未通过，或操作前未 STOP");
+    Serial.println(ok ? "OK" : "ERR NVS operation failed, data validation failed, or STOP was not issued before the operation");
   } else if (strcmp(name, "FACTORY") == 0 && token_count == 1) {
-    Serial.println(QB_factoryReset() ? "已清除 NVS 并恢复默认运行参数" : "ERR 恢复默认值前必须先 STOP");
+    Serial.println(QB_factoryReset() ? "NVS cleared and default runtime parameters restored" : "ERR STOP before restoring defaults");
   } else {
-    Serial.printf("ERR 无法识别命令 %s；HELP 查看帮助\n", name);
+    Serial.printf("ERR unrecognized command %s; type HELP for help\n", name);
   }
 }
