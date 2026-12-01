@@ -1,142 +1,157 @@
-# QiaoBi FOC - ESP32 双电机有感 FOC / SVPWM
+# QiaoBi FOC - ESP32 Dual-Motor Sensor-Based FOC / SVPWM
 
-[中文](README.md) | [English](README.en.md)
+[English](README.md) | [简体中文](README.zh-CN.md)
 
-QiaoBi FOC（峭壁 FOC）基于 DengFOC V0.2 修改，并由 Qiaobi 重构为 PlatformIO 工程，目标开发板为 **WEMOS LOLIN32 Lite（ESP32）**，使用 **Arduino 框架**。
+## Firmware + desktop app: use both repositories together
 
-工程实现两路电机的：
+This repository is the **ESP32 firmware**. The Windows host application lives in
+[QiaoBiFOC-Desktop](https://github.com/chenzy7115/QiaoBiFOC-Desktop).
 
-- AS5600 磁编码器读取、跨零圈数累计和角速度计算；
-- 两相电流采样、ADC 零偏校准和 Clarke/Park 变换；
-- 电流闭环、速度闭环、位置闭环及位置-速度-电流三级闭环接口；
-- 七段式 SVPWM 和六路 30 kHz PWM 输出；
-- 串口力矩目标输入及电流、角度、速度数据输出；
-- 双电机独立目标、运行时可调参数/模式/失联保护、故障查询与恢复指引；
-- NVS 配置与对齐数据持久化、任务看门狗和扩展 CSV 遥测。
+| Component | Runs on | Repository | License |
+| --- | --- | --- | --- |
+| Firmware (this repository) | ESP32 / WEMOS LOLIN32 Lite | [QiaoBiFOC](https://github.com/chenzy7115/QiaoBiFOC) | GPL-3.0 |
+| Desktop app | Windows 10/11 x64 | [QiaoBiFOC-Desktop](https://github.com/chenzy7115/QiaoBiFOC-Desktop) | Proprietary, binary only |
 
-> **安全提示**：上电前必须核对驱动器母线电压、电流采样参数、使能极性和电机相序。GPIO12 是 ESP32 的 strapping 引脚（MTDI），硬件上必须保证复位期间为低电平（例如增加下拉电阻），否则可能选择错误的 flash 电压而无法启动。编码器对齐时程序会分别向两个电机施加约 3 V 电压并持续约 1 秒，请固定电机、移除螺旋桨并允许转子安全转动。工程已增加目标限幅、失联停止、软件过流和编码器故障停机，但这些保护不能替代驱动器硬件过流保护、限流电源和急停措施。首次运行建议使用小电流目标验证。
+- **Together:** the desktop app connects to this firmware over USB serial at 115200 baud and adds the safety handshake, dual-motor control, live plots, PID tuning, and CSV logging. GUI control requires both repositories.
+- **Firmware alone:** you can flash this firmware and drive it from any serial terminal; the desktop app is optional.
+- **Tested pairing:** firmware tag [`v0.1.0`](https://github.com/chenzy7115/QiaoBiFOC/tree/v0.1.0) with desktop release [`v0.1.0`](https://github.com/chenzy7115/QiaoBiFOC-Desktop/releases/tag/v0.1.0).
+- **Older firmware:** desktop v0.1.0 is fail-closed. If `VB`/`VBUS` semantics or `M0/M1` PID identity are missing, it refuses `VB` changes and `LIMIT` increases and disables control. Update the firmware instead of bypassing the check.
 
-## 1. 硬件与引脚
+QiaoBi FOC is modified from DengFOC V0.2 and restructured by Qiaobi as a PlatformIO project. It targets the **WEMOS LOLIN32 Lite (ESP32)** and uses the **Arduino framework**.
 
-默认参数来自源工程，假定目标板接线与源 DengFOC V0.2 示例一致。所有引脚均为 ESP32 GPIO 编号，不是开发板丝印编号。
+The project implements the following for two motors:
 
-| 功能 | M0 | M1 |
+- AS5600 magnetic encoder reading, revolution counting across wraparound, and angular velocity calculation;
+- Two-phase current sensing, ADC offset calibration, and Clarke/Park transforms;
+- Current, velocity, and position loops, plus a position-velocity-current cascade interface;
+- Seven-segment SVPWM and six 30 kHz PWM outputs;
+- Serial torque targets and current, angle, and velocity data output;
+- Independent targets for two motors, runtime parameter/mode adjustment, connection-loss protection, fault queries, and recovery guidance;
+- NVS persistence for configuration and alignment data, a task watchdog, and extended CSV telemetry.
+
+> **Safety notice**: Before power-up, verify the driver bus voltage, current-sensing parameters, enable polarity, and motor phase sequence. GPIO12 is an ESP32 strapping pin (MTDI). The hardware must keep it low during reset (for example, with a pull-down resistor); otherwise, the wrong flash voltage may be selected and the board may fail to start. During encoder alignment, the program applies approximately 3 V to each motor for approximately one second. Secure the motors, remove propellers, and allow the rotor to turn safely. The project adds target limiting, connection-loss stopping, software overcurrent protection, and encoder-fault shutdown, but these measures do not replace driver hardware overcurrent protection, a current-limited power supply, or an emergency stop. Use a small current target for initial testing.
+
+## 1. Hardware and Pinout
+
+The default parameters come from the source project and assume the same board wiring as the DengFOC V0.2 example. All pin numbers are ESP32 GPIO numbers, not the silkscreen numbers on the board.
+
+| Function | M0 | M1 |
 | --- | --- | --- |
 | PWM A | GPIO 32 | GPIO 26 |
 | PWM B | GPIO 33 | GPIO 27 |
 | PWM C | GPIO 25 | GPIO 14 |
-| LEDC 通道 | 0、1、2 | 3、4、5 |
-| 电流采样 A | GPIO 39 | GPIO 35 |
-| 电流采样 B | GPIO 36 | GPIO 34 |
-| 编码器 I²C | I²C0 | I²C1 |
+| LEDC channels | 0, 1, 2 | 3, 4, 5 |
+| Current sensing A | GPIO 39 | GPIO 35 |
+| Current sensing B | GPIO 36 | GPIO 34 |
+| Encoder I²C | I²C0 | I²C1 |
 | I²C SDA | GPIO 19 | GPIO 23 |
 | I²C SCL | GPIO 18 | GPIO 5 |
 
-共用及固定参数：
+Shared and fixed parameters:
 
-| 参数 | 默认值 |
+| Parameter | Default |
 | --- | --- |
-| 驱动器使能 | GPIO 12，高电平有效；复位期间必须为低电平 |
-| 母线电压 | 12.6 V |
-| PWM 频率 | 30 kHz |
-| PWM 分辨率 | 8 位，占空比计数 0–255 |
-| AS5600 地址 | `0x36` |
-| I²C 频率 | 1 MHz（AS5600 数据手册上限） |
-| ADC | 3.3 V 参考、12 位、最大计数 4095 |
-| 采样电阻 | 0.01 Ω |
-| 电流检测运放增益 | 50 |
-| 电机磁极对数 | M0/M1 均为 7 |
-| 电机/编码器方向 | M0/M1 均为 1 |
-| 串口波特率 | 115200 |
+| Driver enable | GPIO 12, active high; must be low during reset |
+| Bus voltage | 12.6 V |
+| PWM frequency | 30 kHz |
+| PWM resolution | 8 bits, duty counts 0–255 |
+| AS5600 address | `0x36` |
+| I²C frequency | 1 MHz (AS5600 datasheet maximum) |
+| ADC | 3.3 V reference, 12 bits, maximum count 4095 |
+| Shunt resistor | 0.01 Ω |
+| Current-sense amplifier gain | 50 |
+| Motor pole pairs | 7 for both M0 and M1 |
+| Motor/encoder direction | 1 for both M0 and M1 |
+| Serial baud rate | 115200 |
 
-两路电流检测均只使用 A/B 相，C 相保持未连接状态。
+Both current-sensing channels use only phases A and B. Phase C remains disconnected.
 
-## 2. 环境准备
+## 2. Environment Preparation
 
-1. 安装 VS Code 和 PlatformIO IDE 扩展。
-2. 使用 PlatformIO 打开本工程根目录，即包含 `platformio.ini` 的目录。
-3. 工程固定使用 `espressif32@8.0.0`，首次构建时 PlatformIO 会自动安装对应平台、Arduino-ESP32 框架和 Xtensa 工具链。
-4. 用 USB 连接 LOLIN32 Lite，并确认电脑识别到对应 COM 口。
+1. Install VS Code and the PlatformIO IDE extension.
+2. Open the project root directory—the directory containing `platformio.ini`—with PlatformIO.
+3. The project pins `espressif32@8.0.0`. On the first build, PlatformIO automatically installs the corresponding platform, Arduino-ESP32 framework, and Xtensa toolchain.
+4. Connect the LOLIN32 Lite over USB and confirm that the computer detects its COM port.
 
-## 3. 构建、烧录和串口监视
+## 3. Build, Upload, and Serial Monitor
 
-在 PlatformIO 终端中，当前目录应为本工程根目录。
+Run the following from the PlatformIO terminal with the project root as the current directory.
 
-### 构建
+### Build
 
 ```powershell
 pio run
 ```
 
-`pio run` 默认只构建 `lolin32_lite` 环境，点击 PlatformIO 工具栏的 Build/Upload 也只会处理这一种环境。`esp32dev` 保留为可选兼容环境，需要时通过 `-e esp32dev` 显式构建。普通固件使用者只需要 PlatformIO，PlatformIO 会自动下载 ESP32 工具链，**不需要安装 MinGW、`g++` 或 native 测试环境**。
+By default, `pio run` builds only the `lolin32_lite` environment. The Build/Upload buttons in the PlatformIO toolbar also process only this environment. The `esp32dev` environment remains available as an optional compatibility target and can be built explicitly with `-e esp32dev`. Regular firmware users only need PlatformIO, which automatically downloads the ESP32 toolchain. **MinGW, `g++`, and the native test environment are not required.**
 
-如果只构建当前板卡，也可显式指定：
+To explicitly build the current board:
 
 ```powershell
 pio run -e lolin32_lite
 ```
 
-成功后生成：
+A successful build produces:
 
 ```text
 .pio/build/lolin32_lite/firmware.bin
 .pio/build/lolin32_lite/firmware.elf
 ```
 
-### 烧录
+### Upload
 
 ```powershell
 pio run -e lolin32_lite -t upload
 ```
 
-如果自动检测不到端口，可指定实际 COM 口：
+If the port cannot be detected automatically, specify the actual COM port:
 
 ```powershell
 pio run -e lolin32_lite -t upload --upload-port COM5
 ```
 
-### 一键烧录并监视
+### Upload and Monitor in One Step
 
 ```powershell
 pio run -e lolin32_lite -t upload -t monitor
 ```
 
-VS Code 中也可通过任务面板运行 `QiaoBi FOC: Upload and Monitor`。若终端找不到 `pio`，而 PlatformIO 已安装在用户目录，可使用：
+You can also run `QiaoBi FOC: Upload and Monitor` from the VS Code task panel. If `pio` is not available in the terminal and PlatformIO is installed in the user directory, use:
 
 ```powershell
 & "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe" run -e lolin32_lite -t upload -t monitor
 ```
 
-只打开串口：
+To open only the serial monitor:
 
 ```powershell
 pio device monitor -e lolin32_lite -b 115200
 ```
 
-退出监视器通常按 `Ctrl+C`。
+Usually press `Ctrl+C` to exit the monitor.
 
-## 4. 首次上电流程与快速上手
+## 4. First Power-Up and Quick Start
 
-### 4.1 安全准备
+### 4.1 Safety Preparation
 
-1. 断开电机动力或使用限流电源，确认 GPIO12 在 ESP32 复位期间为低电平。
-2. 移除螺旋桨，确认对齐时转子可安全转动，机械机构无卡滞。
-3. 核对母线电压、使能极性、电流采样电阻/增益、极对数和相序。
-4. 先不要把目标电流设大；首次只使用 `0.05`～`0.1 A`。
+1. Disconnect motor power or use a current-limited power supply, and confirm that GPIO12 is low during ESP32 reset.
+2. Remove propellers, confirm that the rotor can turn safely during alignment, and check that the mechanism is not jammed.
+3. Verify the bus voltage, enable polarity, current-sense resistor/gain, pole pairs, and phase sequence.
+4. Do not start with a large current target. Use only `0.05`–`0.1 A` initially.
 
-### 4.2 上电自检顺序
+### 4.2 Power-Up Self-Test Sequence
 
-`setup()` 按以下顺序执行：
+`setup()` performs the following steps in order:
 
-1. 初始化 115200 串口；
-2. 保持驱动器禁用，设置母线电压并初始化六路 LEDC PWM 为零占空比；
-3. 固定 ADC 为 11 dB 衰减，为两路 I²C 设置 20 ms 超时并读取 AS5600；
-4. 在零电流状态下分别校准两路 ADC 零偏，各采样 1000 次；
-5. 默认每次上电依次对齐 M0、M1；如显式开启 `kSkipAlignIfSaved`，则优先加载有效 NVS 对齐数据，失败自动回退到机械对齐；
-6. 设置两路电流 PID，进入固定 1 ms 周期的 `loop()`；
-7. 打印简短命令提示，启用 5 s `loopTask` 看门狗。
+1. Initializes the 115200 serial port;
+2. Keeps the driver disabled, sets the bus voltage, and initializes all six LEDC PWM channels to zero duty;
+3. Fixes ADC attenuation at 11 dB, sets a 20 ms timeout for both I²C buses, and reads the AS5600;
+4. Calibrates both ADC offsets separately at zero current, taking 1000 samples per channel;
+5. Aligns M0 and M1 in sequence on every power-up by default. If `kSkipAlignIfSaved` is explicitly enabled, valid NVS alignment data is loaded first, with mechanical alignment as an automatic fallback;
+6. Configures both current PIDs and enters `loop()` with a fixed 1 ms period;
+7. Prints a short command summary and enables the 5 s `loopTask` watchdog.
 
-串口初始化信息包括：
+Serial initialization messages include:
 
 ```text
 完成PWM初始化设置
@@ -147,173 +162,172 @@ loopTask 看门狗已启用：5 s
 就绪：裸数字=双电机共享目标(A)，0=停止；HELP 查看命令。
 ```
 
-由于编码器稳定等待、ADC 校准和机械对齐，默认上电到进入主循环需要约 4–5 s。
+These messages are printed in Chinese by the firmware. Because of encoder settling, ADC calibration, and mechanical alignment, the default time from power-up to the main loop is approximately 4–5 s.
 
-### 4.3 首次运行最小步骤
+### 4.3 Minimum First-Run Procedure
 
-1. 上电后等待两路 `0电角度` 与 `就绪` 提示；若出现 `安全故障`，按串口恢复指引处理。
-2. 发送 `HELP\n`，确认命令通道正常。
-3. 发送 `M0 0.05\n`，只给 M0 小电流，确认转向；发送 `M0 0\n` 停止 M0。
-4. 发送 `M1 0.05\n` 检查 M1，再发送 `M1 0\n`。
-5. 两路方向正确后，可发送裸数字 `0.1\n` 同时控制两路，或继续使用独立命令。
-6. 发送 `GET\n` 查看目标、PID、故障和周期耗时；带载长时间运行前逐步增加目标。
+1. After power-up, wait for both `0电角度` messages and the `就绪` message. If `安全故障` appears, follow the serial recovery instructions.
+2. Send `HELP\n` to confirm that the command channel works.
+3. Send `M0 0.05\n` to apply a small current to M0 only and check its direction; send `M0 0\n` to stop M0.
+4. Send `M1 0.05\n` to check M1, then send `M1 0\n`.
+5. Once both directions are correct, send the bare number `0.1\n` to control both motors together, or continue using independent commands.
+6. Send `GET\n` to view targets, PIDs, faults, and cycle timing. Increase targets gradually before running under load for an extended period.
 
-## 5. 串口控制
+## 5. Serial Control
 
-### 5.1 旧协议与默认行为（保持不变）
+### 5.1 Legacy Protocol and Default Behavior (Unchanged)
 
-默认两路均为电流力矩模式。发送一个浮点数并以换行结尾：
+Both motors default to current/torque mode. Send a floating-point number followed by a newline:
 
 ```text
 0.5\n
 ```
 
-仍表示将 M0、M1 的目标 q 轴电流都设置为 `0.5 A`。
+This still sets the target q-axis current of both M0 and M1 to `0.5 A`.
 
-- 发送 `0\n`：两路目标电流为零；
-- 正值/负值：改变目标电流方向；
-- 默认目标限幅为 `±0.5 A`，可通过 `LIMIT` 在线修改；超限时回显“已限幅”；
-- `NaN`、`Inf`、非法格式和超过 64 字节的命令会被拒绝，非法目标不会改变当前目标；
-- **默认失联超时关闭**：输入一次后目标保持，直到新命令或 `0\n`；
-- 默认仍每 101 个控制循环输出一次旧五字段 CSV，约 10 Hz。
+- Send `0\n`: sets both target currents to zero;
+- Positive/negative values: change the target current direction;
+- The default target limit is `±0.5 A` and can be changed online with `LIMIT`. A limited target is acknowledged as “已限幅” (target limited);
+- `NaN`, `Inf`, malformed commands, and commands longer than 64 bytes are rejected. Invalid targets do not change the current target;
+- **The connection-loss timeout is disabled by default**. After one input, the target remains active until a new command or `0\n`;
+- The legacy five-field CSV is still printed once every 101 control loops, approximately 10 Hz.
 
-> 默认目标保持不适合无人值守。部署时发送 `TIMEOUT ON 500\n` 显式启用失联停止，并配合硬件急停。
+> The default target-hold behavior is unsuitable for unattended operation. For deployment, send `TIMEOUT ON 500\n` to explicitly enable connection-loss stopping and use a hardware emergency stop as well.
 
-### 5.2 独立目标
+### 5.2 Independent Targets
 
 ```text
-M0 0.5\n      # 仅设置 M0 为 0.5 A
-M1 -0.2\n     # 仅设置 M1 为 -0.2 A
-T 0.3\n       # 同时设置两路，与裸数字 0.3 等价
-M0 0\n        # M0 独立停止，M1 保持原目标
-STOP\n        # 停止两路控制；位置模式下不会回到绝对零点
+M0 0.5\n      # Set M0 only to 0.5 A
+M1 -0.2\n     # Set M1 only to -0.2 A
+T 0.3\n       # Set both motors; equivalent to the bare number 0.3
+M0 0\n        # Stop M0 independently; M1 keeps its target
+STOP\n        # Stop both control loops; position mode does not return to absolute zero
 ```
 
-注意：两路仍共用 `kEnablePin=12`。独立目标是独立电流目标/回零，**不是独立硬件使能**；独立断电需要修改硬件，见第 6 节。
+Note that both motors still share `kEnablePin=12`. Independent targets mean independent current targets/zeroing, **not independent hardware enable**. Independent power disconnection requires hardware changes; see Section 6.
 
-### 5.3 命令表
+### 5.3 Command Reference
 
-命令不区分大小写，以换行结束。`HELP` 可随时打印相同摘要。
+Commands are case-insensitive and must end with a newline. `HELP` prints the same summary at any time.
 
-| 命令 | 说明 |
+| Command | Description |
 | --- | --- |
-| `P0/P1 <值>`、`I0/I1`、`D0/D1`、`R0/R1` | 电流环 P/I/D/输出变化率 |
-| `VP0/VI0/VD0/VR0/VL0 <值>` | M0 速度环 P/I/D/ramp/limit |
-| `AP0/AI0/AD0/AR0/AL0 <值>` | M0 角度环 P/I/D/ramp/limit |
-| `VP1/VI1/VD1/VR1/VL1 <值>` | M1 速度环 P/I/D/ramp/limit |
-| `AP1/AI1/AD1/AR1/AL1 <值>` | M1 角度环 P/I/D/ramp/limit |
-| `LIMIT <A>` | 两路目标绝对限幅；必须小于两路 OC 阈值 |
-| `VB <V>` | 在线设置母线电压配置值，并同步更新电流环输出限幅（速度环限幅跟随 `LIMIT`）；不是电压采样校准 |
-| `OC0/OC1 <A>` | 分路原始相电流过流阈值，必须高于目标限幅 |
-| `MAXVEL0/MAXVEL1 <rad/s>` | 分路超速保护；`0` 关闭，默认关闭 |
-| `TIMEOUT ON/OFF [ms]` | 运行时开启/关闭失联停止，允许 20–60000 ms |
-| `MODE0/MODE1 TORQUE/VEL/POS/VELPOS` | 分路切换控制模式；进入位置模式时保持当前位置，切到力矩/速度模式时目标清零并复位 PID |
-| `M0/M1 <目标>`、`T <目标>`、裸数字 | 设置分路/双路目标；位置模式的 `0` 走安全停止而非绝对位置限幅 |
-| `STOP`、`M0/M1 0` | 独立/全部停止；位置模式目标保留为当前累计角并撤销输出，不回绝对零点 |
-| `STREAM STD/EXT/ON/OFF [loops]` | 遥测格式、开关和上报间隔（1–10000 loops） |
-| `GET [nonce]` | 查询目标、PID、限幅、故障、流配置和周期耗时；首行返回 `VBUS=NA`（当前硬件未测母线）与配置 `VB`；PID 行以 `M0/M1` 显式标明电机；可选 uint32 nonce 会在完整 GET 块前原样回显 |
-| `PING` | 静默保活：仅重置失联计时，无应答输出；接收端走快路径，适合高频心跳 |
-| `FAULT? [nonce]` | 查询锁存原因与恢复指引；可选 uint32 nonce 会在应答前回显，供上位机建立恢复顺序屏障 |
-| `CLEAR` | 非编码器故障且编码器健康时显式清锁存；随后自动重新对齐 |
-| `CAL` | 两路已停止且无故障时重新校准电流零偏 |
-| `ALIGN [0/1/ALL]` | 重新执行指定电机机械对齐，默认两路 |
-| `ZERO0/ZERO1` | 两路已停止时，将当前机械位置设为该路累计位置零点并复位该路控制状态 |
-| `SAVE [CONFIG/ALIGN]` | 两路已停止时保存控制参数和/或对齐+电流零偏；写 flash 前禁用驱动器 |
-| `LOAD [CONFIG/ALIGN]` | 两路已停止且校验通过后加载；加载对齐还要求两路编码器健康 |
-| `FACTORY` | 两路已停止时删除 NVS 数据并恢复默认运行参数，随后重新对齐 |
+| `P0/P1 <value>`, `I0/I1`, `D0/D1`, `R0/R1` | Current-loop P/I/D/output ramp |
+| `VP0/VI0/VD0/VR0/VL0 <value>` | M0 velocity-loop P/I/D/ramp/limit |
+| `AP0/AI0/AD0/AR0/AL0 <value>` | M0 angle-loop P/I/D/ramp/limit |
+| `VP1/VI1/VD1/VR1/VL1 <value>` | M1 velocity-loop P/I/D/ramp/limit |
+| `AP1/AI1/AD1/AR1/AL1 <value>` | M1 angle-loop P/I/D/ramp/limit |
+| `LIMIT <A>` | Absolute target limit for both motors; must be below both overcurrent thresholds |
+| `VB <V>` | Configures the bus-voltage value online and updates current-loop output limiting (velocity-loop limit follows `LIMIT`); this is not voltage-sampling calibration |
+| `OC0/OC1 <A>` | Per-motor raw phase-current overcurrent threshold; must exceed the target limit |
+| `MAXVEL0/MAXVEL1 <rad/s>` | Per-motor overspeed protection; `0` disables it, disabled by default |
+| `TIMEOUT ON/OFF [ms]` | Enables/disables connection-loss stopping at runtime; accepts 20–60000 ms |
+| `MODE0/MODE1 TORQUE/VEL/POS/VELPOS` | Changes the control mode per motor. Position mode holds the current position on entry; torque/velocity mode clears the target and resets the PID |
+| `STREAM STD/EXT/ON/OFF [loops]` | Telemetry format, enable state, and report interval (1–10000 loops) |
+| `GET [nonce]` | Queries targets, PIDs, limits, faults, stream configuration and cycle timing; the first line returns `VBUS=NA` (not measured on this hardware) and configured `VB`; PID lines explicitly identify `M0/M1`; an optional uint32 nonce is echoed before the complete GET block |
+| `FAULT? [nonce]` | Queries the latched reason and recovery guidance; an optional uint32 nonce is echoed before the response as a recovery-order barrier |
+| `CLEAR` | Explicitly clears a non-encoder fault when the encoder is healthy; realignment follows |
+| `CAL` | Recalibrates current offsets when both motors are stopped and fault-free |
+| `ALIGN [0/1/ALL]` | Repeats mechanical alignment for the specified motor(s); both by default |
+| `ZERO0/ZERO1` | When both motors are stopped, sets the current mechanical position as that motor's cumulative position zero and resets its control state |
+| `SAVE [CONFIG/ALIGN]` | When both motors are stopped, saves control parameters and/or alignment plus current offsets; disables the driver before writing flash |
+| `LOAD [CONFIG/ALIGN]` | Loads when both motors are stopped and validation succeeds. Loading alignment also requires both encoders to be healthy |
+| `FACTORY` | When both motors are stopped, deletes NVS data, restores default runtime parameters, and realigns |
 
-`nonce` 必须为 `1–4294967295` 的十进制整数，不允许前导零、符号或额外参数。普通 `GET`/`FAULT?` 继续兼容；设备重启或 TIMEOUT/STREAM 恢复时，上位机使用 nonce 拒绝旧应答。同一固件循环内多个 GET 会合并为一次输出：若已有 pending nonce，后到的裸 GET 不会将其清零，后到的不同 nonce 也不会覆盖第一个；若 pending 请求原本为裸 GET，后到的 nonce 可将其升级。后续未被合并应答确认的请求由上位机超时结算。
+A `nonce` must be a decimal uint32 from 1 to 4294967295, without leading zeros, signs, or extra arguments. Plain `GET`/`FAULT?` remain compatible with the current firmware; restart and TIMEOUT/STREAM recovery use nonces to reject stale replies. Multiple GET requests in one firmware loop are coalesced into one response: an existing pending nonce is preserved when a later bare GET arrives and is not replaced by a later nonce; a pending bare GET can be upgraded by an arriving nonce. Requests not covered by the merged response time out on the desktop.
 
-GET 首行格式为 `VBUS=NA V VB=<配置电压> V TARGET_LIMIT=<电流限幅> A TIMEOUT=<ON/OFF>/<毫秒> ms`。当前固件没有母线电压采样通道，`VBUS=NA` 明确表示未测量；`VB` 是用于 SVPWM 和电流环限幅的配置值。参数写入确认必须使用 `VB`，不得把配置值当作实测电压。PID 行格式为 `M0/M1 CURRENT|VELOCITY|ANGLE P=… I=… D=… RAMP=… LIMIT=…`，电机身份不能省略，即使两路参数完全相同也不能按文本去重。旧固件可能只返回数值型 `VBUS` 且没有 `VB`，也可能输出不带电机身份的 PID 行；当前桌面会禁止修改 `VB` 或提高 `LIMIT`，对身份歧义的 PID 快照拒绝作为控制权威状态、禁用控制并请求 STOP。请同时更新固件与上位机。
-
-示例：
+Example:
 
 ```text
 I0 150\n
-VP0 2\n
+VP0 0.15\n
 TIMEOUT ON 500\n
 MODE0 VEL\n
-M0 1.0\n       # 速度模式，单位 rad/s，不是 A
-MODE0 TORQUE\n # 切回力矩模式，M0 目标自动清零
+M0 1.0\n       # Velocity mode: rad/s, not A
+MODE0 TORQUE\n # Return to torque mode; M0 target is cleared automatically
 ```
 
-参数越界会返回 `ERR` 且不改变原值。PID 修改会复位对应控制器；先用小目标验证稳定性。
+The first GET line is `VBUS=NA V VB=<configured voltage> V TARGET_LIMIT=<current limit> A TIMEOUT=<ON/OFF>/<milliseconds> ms`. The current firmware has no bus-voltage sensing channel, so `VBUS=NA` explicitly means not measured; `VB` is the configured value used for SVPWM and current-loop limiting. Parameter-write confirmation must use `VB`, never treat the configured value as a measurement. PID lines use `M0/M1 CURRENT|VELOCITY|ANGLE P=… I=… D=… RAMP=… LIMIT=…`; motor identity must be explicit and identical M0/M1 values must not be deduplicated by text. Older firmware may return numeric `VBUS` without `VB`, or PID lines without motor identity. The current desktop forbids `VB` changes and increasing `LIMIT`; an identity-ambiguous PID snapshot is rejected as authoritative state, control is disabled, and STOP is requested. Update firmware and desktop together.
 
-### 5.4 故障提示与恢复
+Out-of-range parameters return `ERR` and leave the original value unchanged. PID changes reset the corresponding controller. Verify stability with a small target first.
 
-故障首次触发时立即打印原因和恢复指引，之后每 1.5 s 提醒一次。故障态只接收命令，不执行控制；目标命令会被明确拒绝，不再回显为“正在运行”。
+### 5.4 Fault Messages and Recovery
+
+The first fault immediately prints the reason and recovery guidance, followed by a reminder every 1.5 s. In the fault state, commands are accepted but control is not executed. Target commands are explicitly rejected instead of being echoed as if the motor were running.
 
 ```text
 FAULT?\n
-CLEAR\n        # 仅用于已排除故障的非编码器故障；随后重新对齐
+CLEAR\n        # Only for non-encoder faults whose cause has been resolved; realignment follows
 ```
 
-编码器初始化/连续通信故障不能仅靠 `CLEAR` 恢复，需断电检查接线与上拉后重新上电。默认不会自动恢复运行。
+Encoder initialization or continuous communication faults cannot be recovered with `CLEAR` alone. Power-cycle the board after checking wiring and pull-ups. Automatic recovery is disabled by default.
 
-### 5.5 默认与扩展遥测
+### 5.5 Default and Extended Telemetry
 
-默认五字段格式保持不变：
+The default five-field format is unchanged:
 
 ```text
 M0电流(A),M1电流(A),M0累计角度(rad),M0速度(rad/s),目标电流(A)
 0.498700,0.497900,1.234500,0.056700,0.500000
 ```
 
-发送 `STREAM EXT 10\n` 后输出一次性表头和扩展 CSV：
+The five-field header is printed in Chinese by the firmware. Send `STREAM EXT 10\n` to print a one-time header followed by extended CSV:
 
 ```text
 timestamp_ms,M0_Iq_A,M1_Iq_A,M0_angle_rad,M0_velocity_rad_s,M0_target(A),M1_angle_rad,M1_velocity_rad_s,M1_target(A),fault
 ```
 
-发送 `STREAM STD 100\n` 恢复默认格式和频率。速度单位为 **rad/s**，不是 rpm。扩展表头的目标单位随分路模式变化；默认五字段流的最后一个字段仍跟随 M0 当前模式解释。
+Send `STREAM STD 100\n` to restore the default format and rate. Velocity is in **rad/s**, not rpm. Target units in the extended header depend on each motor's mode. The final field of the default five-field stream is still interpreted according to M0's current mode.
 
-### 5.6 参数与对齐持久化
+### 5.6 Parameter and Alignment Persistence
 
 ```text
-STOP\n              # 所有 NVS 保存/加载和 ZERO 操作前先停止两路
-SAVE CONFIG\n       # 保存 PID、限幅、Vbus、超时、流配置和分路模式，不保存目标
-SAVE ALIGN\n        # 保存两路零电角度、极对数、方向和 A/B 相电流零偏
-LOAD CONFIG\n       # 校验版本、CRC、长度和参数范围后加载
-LOAD ALIGN\n        # 编码器健康时加载；机械/编码器移位后必须重新 ALIGN
-FACTORY\n           # 清除 NVS 并恢复默认，保持禁用并在下一控制循环重新对齐
+STOP\n              # Stop both motors before all NVS save/load and ZERO operations
+SAVE CONFIG\n       # Saves PIDs, limits, Vbus, timeout, stream configuration, and per-motor modes; does not save targets
+SAVE ALIGN\n        # Saves both zero electrical angles, pole pairs, directions, and A/B current offsets
+LOAD CONFIG\n       # Loads after validating version, CRC, length, and parameter ranges
+LOAD ALIGN\n        # Loads when encoders are healthy; realign after mechanical/encoder movement
+FACTORY\n           # Clears NVS, restores defaults, stays disabled, and realigns in the next control loop
 ```
 
-NVS 配置结构版本为 1，记录带版本、长度和 CRC；校验失败不会应用，旧版本记录需要重新保存。保存或加载前会短暂禁用驱动器并复位控制状态，若操作前已使能且操作成功，会在系统仍就绪时恢复使能；`FACTORY` 成功后保持禁用并重新对齐。默认 `kAutoLoadConfig=false`、`kSkipAlignIfSaved=false`；要启用上电自动恢复，必须修改 `qiaobi_config.h` 并重新烧录：
+The NVS configuration structure is version 1 and includes version, length, and CRC. Failed validation is not applied; records from older versions must be saved again. Saving or loading briefly disables the driver and resets control state. If the driver was enabled before a successful operation, it is re-enabled when the system remains ready. After a successful `FACTORY`, the driver stays disabled and realignment is performed. The defaults are `kAutoLoadConfig=false` and `kSkipAlignIfSaved=false`. To enable automatic restoration at power-up, modify `qiaobi_config.h` and reflash:
 
 ```cpp
 constexpr bool kAutoLoadConfig = true;
 constexpr bool kSkipAlignIfSaved = true;
 ```
 
-> 零电角度依赖编码器与转子的机械相对位置。电机、编码器支架或联轴器发生移位后，旧数据可能不再适用；必须先断电检查机械，再发送 `ALIGN ALL` 并重新 `SAVE ALIGN`。
+> The zero electrical angle depends on the mechanical position of the encoder relative to the rotor. Saved data may no longer apply after moving a motor, encoder bracket, or coupling. Power-cycle to inspect the mechanism, then send `ALIGN ALL` and `SAVE ALIGN` again.
 
-### 5.7 常见故障排错
+### 5.7 Common Fault Troubleshooting
 
-| 串口原因 | 优先检查 | 恢复方式 |
+| Serial reason | Check first | Recovery |
 | --- | --- | --- |
-| `编码器初始化失败` | AS5600 供电、SDA/SCL、上拉、地址 0x36、I²C 引脚 | 修复后重新上电 |
-| `编码器通信故障` | 总线松动、干扰、线缆长度、上拉与 20 ms 超时 | 修复后重新上电 |
-| `M0/M1 对齐失败` | 极对数、方向、相序、机械卡滞、对齐电压与允许转角 | 断电检查后重新上电或 `ALIGN` |
-| `M0/M1 软件过流保护` | 短路、带载、采样增益/电阻、目标限幅与 OC 阈值 | 先 `STOP`/断电，排除后 `CLEAR` 或重新上电 |
-| `电流采样异常` | ADC 引脚、运放输出是否越界、零偏与采样参数 | 断电检查，必要时 `CAL` |
-| `SVPWM 输入无效` | 母线电压参数、传感器数值是否异常 | 断电排查，检查 `VB` 设置 |
-| `M0/M1 超速保护` | 机械负载、速度环方向、`MAXVEL` 阈值 | 断电检查，降低阈值前先排除飞车原因 |
+| `编码器初始化失败` | AS5600 power, SDA/SCL, pull-ups, address 0x36, I²C pins | Fix the issue and power-cycle |
+| `编码器通信故障` | Loose bus, interference, cable length, pull-ups, and 20 ms timeout | Fix the issue and power-cycle |
+| `M0/M1 对齐失败` | Pole pairs, direction, phase sequence, mechanical jamming, alignment voltage, and allowed movement | Power-cycle after inspection or use `ALIGN` |
+| `M0/M1 软件过流保护` | Short circuit, load, sense gain/resistor, target limit, and overcurrent threshold | `STOP`/power-cycle first, then `CLEAR` or power-cycle after resolving the cause |
+| `电流采样异常` | ADC pins, amplifier output range, offsets, and sensing parameters | Power-cycle and inspect; use `CAL` if necessary |
+| `SVPWM 输入无效` | Bus-voltage parameter and abnormal sensor values | Power-cycle and inspect; check `VB` |
+| `M0/M1 超速保护` | Mechanical load, velocity-loop direction, and `MAXVEL` threshold | Power-cycle and inspect; resolve the cause of runaway before lowering the threshold |
 
-### 5.8 完整使用流程
+Fault reasons are printed in Chinese by the firmware.
 
-本节给出一套从打开串口到稳定运行的完整操作顺序。命令均不区分大小写，每条命令必须以换行结束；在 PlatformIO Monitor 或 Arduino Serial Monitor 中按回车即可发送。
+### 5.8 Complete Operating Procedure
 
-#### 5.8.1 打开串口与关闭刷屏
+This section provides a complete sequence from opening the serial port to stable operation. Commands are case-insensitive and must end with a newline. Press Enter in PlatformIO Monitor or Arduino Serial Monitor to send them.
 
-1. 确认串口监视器波特率为 **115200**。
-2. 上电后等待约 4–5 s，完成 PWM、编码器、电流零偏和机械对齐初始化。
-3. 如果只看到连续 CSV 数据而错过“就绪”提示，先发送：
+#### 5.8.1 Open the Serial Port and Stop the Data Flood
+
+1. Confirm that the serial monitor baud rate is **115200**.
+2. After power-up, wait approximately 4–5 s for PWM, encoder, current-offset, and mechanical-alignment initialization.
+3. If continuous CSV data hides the “ready” message, send:
 
 ```text
 STREAM OFF
 ```
 
-4. 再发送：
+4. Then send:
 
 ```text
 HELP
@@ -321,13 +335,13 @@ GET
 FAULT?
 ```
 
-`STREAM OFF` 只关闭遥测，不会停止电机；需要停机时发送 `STOP` 或 `0`。恢复默认五字段遥测可发送 `STREAM STD 100`。
+`STREAM OFF` disables telemetry only; it does not stop the motors. Send `STOP` or `0` to stop them. Send `STREAM STD 100` to restore the default five-field telemetry.
 
-如果想查看完整上电信息，保持串口监视器打开，然后按开发板 `RESET` 键。启动提示只打印一次，复位后可再次看到。
+To see the complete power-up messages, keep the serial monitor open and press the board's `RESET` button. Startup messages are printed once and can be viewed again after reset.
 
-#### 5.8.2 首次上电检查
+#### 5.8.2 First Power-Up Checks
 
-首次上电不要直接施加较大目标，按以下顺序确认：
+Do not apply a large target on the first power-up. Check in this order:
 
 ```text
 STREAM OFF
@@ -335,15 +349,15 @@ GET
 FAULT?
 ```
 
-确认：
+Confirm:
 
-- `READY=1`、`FAULTED=0`；
-- 两路模式均为 `TORQUE`；
-- 电流零偏和机械对齐已完成；
-- `GET` 中的配置 `VB`、目标限幅、过流阈值与硬件设置一致；`VBUS=NA` 不表示实测电压；
-- `GET` 中的 `CYCLE(max/avg)` 是单轮控制代码执行耗时，应明显小于 1000 us，且 `OVERRUN` 不持续增长；
+- `READY=1` and `FAULTED=0`;
+- Both motors are in `TORQUE` mode;
+- Current offsets and mechanical alignment are complete;
+- Bus voltage, target limit, and overcurrent thresholds in `GET` match the hardware;
+- `CYCLE(max/avg)` in `GET` is the execution time of the control code per iteration. It should be clearly below 1000 us, and `OVERRUN` should not keep increasing.
 
-然后分别验证两路方向：
+Then verify each motor's direction:
 
 ```text
 M0 0.05
@@ -352,11 +366,11 @@ M1 0.05
 M1 0
 ```
 
-每次只给 `0.05 A` 左右的小目标。如果转向不符合预期，先发送 `STOP` 并断电，检查电流采样方向、相序和 `kM0Direction` / `kM1Direction`，不要用大电流强行纠正。
+Use only a small target of approximately `0.05 A` each time. If the direction is incorrect, send `STOP`, disconnect power, and check the current-sense direction, phase sequence, and `kM0Direction` / `kM1Direction`. Do not correct direction by forcing a large current.
 
-#### 5.8.3 日常启动与停止
+#### 5.8.3 Routine Startup and Stopping
 
-推荐每次运行按以下顺序操作：
+For each run, follow this sequence:
 
 ```text
 STREAM OFF
@@ -364,71 +378,71 @@ GET
 TIMEOUT ON 500
 ```
 
-说明：
+Notes:
 
-- `TIMEOUT ON 500` 表示 500 ms 内没有收到新的串口命令时停止目标，适合有人值守或上位机在线场景；
-- 默认 `TIMEOUT OFF` 是为了兼容“输入一次后持续运行”的旧行为；
-- 无人值守场景必须同时使用硬件急停、驱动器硬件过流保护和限流电源。
+- `TIMEOUT ON 500` clears targets if no new serial command arrives within 500 ms. It is suitable for attended operation or when the host computer remains online;
+- The default `TIMEOUT OFF` preserves the legacy “run continuously after one input” behavior;
+- Unattended operation also requires a hardware emergency stop, driver hardware overcurrent protection, and a current-limited power supply.
 
-运行中随时可以停止：
+To stop during operation:
 
 ```text
 STOP
 ```
 
-`STOP` 会撤销两路闭环输出。发送裸数字 `0` 也会停止两路；在位置模式下，`0` 和 `STOP` 都不会命令电机回到绝对零点，而是把目标保留为当前累计角、撤销闭环输出，且不经过位置目标限幅。
+`STOP` withdraws both closed-loop outputs. The bare number `0` also stops both motors. In position mode, neither `0` nor `STOP` commands the motors to return to absolute zero.
 
-#### 5.8.4 电流力矩模式
+#### 5.8.4 Current/Torque Mode
 
-默认两路均为 `TORQUE`，目标单位为 A。
+Both motors default to `TORQUE`, with targets in A.
 
-同时控制两路：
+Control both together:
 
 ```text
 0.10
 ```
 
-等价于：
+Equivalent to:
 
 ```text
 T 0.10
 ```
 
-独立控制：
+Control independently:
 
 ```text
 M0 0.10
 M1 -0.05
 ```
 
-只停止其中一路：
+Stop only one:
 
 ```text
 M0 0
 ```
 
-此时 M1 保持原目标。停止全部使用 `STOP` 或 `0`。
+M1 then keeps its original target. Use `STOP` or `0` to stop both.
 
-修改两路共用的目标限幅：
+Change the shared target limit:
 
 ```text
 LIMIT 1.0
 ```
 
-目标限幅必须低于两路过流阈值。首次测试建议先把 `LIMIT` 调到与电机额定电流相匹配的较小值，再逐步调试。
+The target limit must be below both overcurrent thresholds. For initial testing, set `LIMIT` to a small value matching the motor's rated current, then tune gradually.
 
-#### 5.8.5 速度模式
+#### 5.8.5 Velocity Mode
 
-以 M0 为例：
+Using M0 as an example:
 
 ```text
 MODE0 VEL
 M0 0.50
 ```
 
-此时 `M0 0.50` 的目标单位是 **rad/s**，不是 A。进入速度模式时，该路目标会自动清零并复位控制器；发送 `MODE0 VEL` 后还需要重新设置速度目标。
+The target unit for `M0 0.50` is now **rad/s**, not A. Entering velocity mode automatically clears that motor's target and resets the controller, so a new velocity target must be set after `MODE0 VEL`.
 
-查看和调整速度环：
+Inspect and adjust the velocity loop:
 
 ```text
 GET
@@ -437,50 +451,50 @@ VI0 0.10
 VL0 1.0
 ```
 
-以上数值仅演示命令格式，不是通用整定值。实际参数必须根据电机、负载和驱动器逐步整定。速度环误差单位为 rad/s、角度环误差单位为 rad（不做度换算）；速度环默认 VP=0.15、VI=1.0，输出限幅跟随 `LIMIT`。
+These values demonstrate command syntax only; they are not universal tuning values. Actual parameters must be tuned gradually for the motor, load, and driver. Velocity-loop error is in rad/s and angle-loop error in rad (no degree conversion); the default velocity loop is VP=0.15, VI=1.0, with its output limit following `LIMIT`.
 
-停止并切回力矩模式：
+Stop and return to torque mode:
 
 ```text
 STOP
 MODE0 TORQUE
 ```
 
-#### 5.8.6 位置与位置-速度模式
+#### 5.8.6 Position and Position-Velocity Modes
 
-位置模式使用累计机械角度，单位为 rad。进入位置模式时会先保持当前机械位置，避免突然运动。
+Position mode uses cumulative mechanical angle in rad. Entering position mode first holds the current mechanical position to avoid sudden movement.
 
-仅位置环：
+Position loop only:
 
 ```text
 MODE0 POS
 M0 1.570796
 ```
 
-位置-速度-电流三级模式：
+Position-velocity-current cascade:
 
 ```text
 MODE0 VELPOS
 M0 1.570796
 ```
 
-停止位置控制：
+Stop position control:
 
 ```text
 STOP
 ```
 
-注意：位置模式下的 `0` 表示“目标=当前累计角并撤销控制输出”（`ACTIVE=0`），不是“移动到绝对 0 rad”。该安全停止路径不经过 ±1000 圈的位置目标限幅，避免多圈运行后把绝对 0 限幅成大目标。`STOP`、`M0/M1 0`、裸数字 0、失联超时及切换模式前停止均遵循此语义。如果需要把当前位置重新定义为累计位置零点，应在两路停止后发送：
+In position mode, `0` means “withdraw control output,” not “move to absolute 0 rad.” To redefine the current position as the cumulative position zero, stop both motors and send:
 
 ```text
 ZERO0
 ```
 
-M1 使用 `ZERO1`。执行 `ZERO0` / `ZERO1` 前必须确保两路都已停止。
+Use `ZERO1` for M1. Both motors must be stopped before `ZERO0` / `ZERO1`.
 
-#### 5.8.7 双电机独立运行示例
+#### 5.8.7 Independent Dual-Motor Example
 
-以下示例让 M0 保持较小速度，同时让 M1 保持较小力矩目标：
+The following example keeps M0 at a low velocity while M1 holds a small torque target:
 
 ```text
 STOP
@@ -490,44 +504,44 @@ M0 0.30
 M1 0.05
 ```
 
-两路可以分别设置目标、停止和切换模式，但当前硬件共用驱动器使能引脚。`M0 0` 只停止 M0 的控制目标，不等于切断 M0 驱动器电源。
+Targets, stopping, and mode changes are independent, but the current hardware shares the driver enable pin. `M0 0` stops only M0's control target; it does not disconnect M0's driver power.
 
-#### 5.8.8 在线调参顺序
+#### 5.8.8 Online Tuning Order
 
-建议按“电流环 → 速度环 → 位置环”的顺序整定：
+Tune in the order “current loop → velocity loop → position loop”:
 
-1. 使用 `TORQUE` 模式和小电流目标，先确认电流环方向、噪声和过流阈值；
-2. 用 `P0/P1`、`I0/I1`、`D0/D1`、`R0/R1` 调整电流环；
-3. 切换到 `VEL`，用 `VPx`、`VIx`、`VDx`、`VRx`、`VLx` 调整速度环；
-4. 切换到 `POS` 或 `VELPOS`，用 `APx`、`AIx`、`ADx`、`ARx`、`ALx` 调整位置环；
-5. 每次只修改一个参数，从目标值的 5%～10% 步进；
-6. 每次修改后观察 `GET` 中的周期耗时、故障状态和实际电流，不要同时大幅修改多个参数。
+1. In `TORQUE` mode with a small current target, verify current-loop direction, noise, and the overcurrent threshold;
+2. Adjust the current loop with `P0/P1`, `I0/I1`, `D0/D1`, and `R0/R1`;
+3. Switch to `VEL` and adjust the velocity loop with `VPx`, `VIx`, `VDx`, `VRx`, and `VLx`;
+4. Switch to `POS` or `VELPOS` and adjust the position loop with `APx`, `AIx`, `ADx`, `ARx`, and `ALx`;
+5. Change one parameter at a time, in steps of 5%–10% of the target value;
+6. After each change, inspect cycle timing, fault status, and actual current in `GET`. Do not change several parameters dramatically at once.
 
-修改 PID 会复位对应控制器，避免旧积分残留。带载调试前应确认机械机构不会飞车或撞击。
+PID changes reset the corresponding controller to prevent residual integration. Before tuning under load, confirm that the mechanism cannot run away or collide.
 
-#### 5.8.9 电流校准、机械对齐与零点
+#### 5.8.9 Current Calibration, Mechanical Alignment, and Zeroing
 
-电流零偏校准要求两路已停止且无故障：
+Current-offset calibration requires both motors to be stopped and fault-free:
 
 ```text
 STOP
 CAL
 ```
 
-机械对齐会让转子转动，必须先确认机构安全：
+Mechanical alignment rotates the rotor, so the mechanism must be safe first:
 
 ```text
 STOP
 ALIGN ALL
 ```
 
-只对齐一路时可使用 `ALIGN 0` 或 `ALIGN 1`。对齐完成后，如需保存零电角度和电流零偏：
+Use `ALIGN 0` or `ALIGN 1` to align one motor. After alignment, save the zero electrical angles and current offsets:
 
 ```text
 SAVE ALIGN
 ```
 
-设置位置零点：
+Set the position zero:
 
 ```text
 STOP
@@ -535,11 +549,11 @@ ZERO0
 ZERO1
 ```
 
-`ZERO0` / `ZERO1` 设置的是累计机械位置参考，不会替代编码器零电角度对齐。电机、编码器支架或联轴器发生机械移位后，应重新执行 `ALIGN` 和 `SAVE ALIGN`。
+`ZERO0` / `ZERO1` set the cumulative mechanical position reference; they do not replace encoder zero-electrical-angle alignment. After mechanical movement of a motor, encoder bracket, or coupling, repeat `ALIGN` and `SAVE ALIGN`.
 
-#### 5.8.10 保存与恢复配置
+#### 5.8.10 Save and Restore Configuration
 
-所有保存、加载和恢复出厂操作前先停止两路：
+Stop both motors before all save, load, and factory-reset operations:
 
 ```text
 STOP
@@ -547,7 +561,7 @@ SAVE CONFIG
 SAVE ALIGN
 ```
 
-重启或下次上电后手动加载：
+After a restart or the next power-up, load manually:
 
 ```text
 STOP
@@ -555,67 +569,67 @@ LOAD CONFIG
 LOAD ALIGN
 ```
 
-恢复出厂设置：
+Restore factory settings:
 
 ```text
 STOP
 FACTORY
 ```
 
-`FACTORY` 会删除 NVS 数据、恢复默认参数并重新对齐，可能使转子运动，必须在机械安全条件下执行。
+`FACTORY` deletes NVS data, restores default parameters, and repeats alignment. It may move the rotor and must be performed under mechanically safe conditions.
 
-默认 `kAutoLoadConfig=false`、`kSkipAlignIfSaved=false`，即默认每次上电都执行机械对齐且不自动加载 NVS。若希望上电自动恢复，需要修改 `qiaobi_config.h`：
+The defaults `kAutoLoadConfig=false` and `kSkipAlignIfSaved=false` mean that every power-up performs mechanical alignment and does not automatically load NVS. For automatic restoration, modify `qiaobi_config.h`:
 
 ```cpp
 constexpr bool kAutoLoadConfig = true;
 constexpr bool kSkipAlignIfSaved = true;
 ```
 
-修改后重新烧录。NVS 适合保存不频繁变化的配置，不建议每个控制周期或频繁调参时写入。
+Reflash after modifying the file. NVS is suitable for configuration that changes infrequently. Do not write it every control cycle or during frequent tuning.
 
-#### 5.8.11 数据采集与绘图
+#### 5.8.11 Data Logging and Plotting
 
-默认五字段 CSV 约每 100 ms 输出一次。需要交互调试时先关闭遥测：
+The default five-field CSV is output approximately every 100 ms. Disable telemetry first when interactive debugging:
 
 ```text
 STREAM OFF
 ```
 
-需要记录默认数据时恢复：
+Restore default logging when needed:
 
 ```text
 STREAM STD 100
 ```
 
-需要双电机角度、速度和目标时使用扩展格式：
+Use the extended format when both motors' angles, velocities, and targets are needed:
 
 ```text
 STREAM EXT 10
 ```
 
-扩展格式会先输出一次性表头，之后每 11 个控制循环输出一行。默认五字段格式仍用于兼容原上位机。
+The extended format prints a one-time header, followed by one row every 11 control loops. The default five-field format remains available for compatibility with the original host software.
 
-遥测输出为标准 CSV 文本，可接入 VOFA+ 等常用串口工具进行显示、记录和绘图。
+Telemetry is standard CSV text and can be used with common serial tools such as VOFA+ for display, logging, and plotting.
 
-#### 5.8.12 故障处理与恢复
+#### 5.8.12 Fault Handling and Recovery
 
-发生故障后，驱动器会被禁用，目标命令会被拒绝。先读取故障信息：
+After a fault, the driver is disabled and target commands are rejected. Read the fault information first:
 
 ```text
 FAULT?
 ```
 
-排查并消除原因后：
+After investigating and resolving the cause:
 
-- 编码器初始化或通信故障：断电检查 AS5600 供电、接线、上拉和地址，然后重新上电；
-- 过流、对齐或超速等非编码器故障：排除原因后发送 `CLEAR`，系统会重新对齐；
-- 无法确定原因时：先 `STOP`，再断电检查，不要连续尝试 `CLEAR`。
+- Encoder initialization or communication fault: power-cycle, inspect AS5600 power, wiring, pull-ups, and address, then power up again;
+- Non-encoder fault such as overcurrent, alignment, or overspeed: resolve the cause and send `CLEAR`; the system will realign;
+- If the cause is unknown: send `STOP`, disconnect power, and inspect. Do not repeatedly attempt `CLEAR`.
 
-`CLEAR` 不是复位按钮，不能代替故障排查。重新上电或 `CLEAR` 后，应再次发送 `GET` 和 `FAULT?` 确认系统就绪。
+`CLEAR` is not a reset button and does not replace troubleshooting. After power-cycling or `CLEAR`, send `GET` and `FAULT?` again to confirm that the system is ready.
 
-#### 5.8.13 一次完整调试会话示例
+#### 5.8.13 Complete Debugging Session Example
 
-以下示例仅演示命令顺序，实际电流和速度目标必须根据机构安全调整：
+This example demonstrates command order only. Adjust actual current and velocity targets according to mechanical safety:
 
 ```text
 STREAM OFF
@@ -636,329 +650,276 @@ SAVE CONFIG
 STREAM STD 100
 ```
 
-如果执行 `SAVE CONFIG` 前仍处于运行状态，命令会返回 `ERR`。保存前必须先 `STOP`。
+If the motors are still running when `SAVE CONFIG` is executed, the command returns `ERR`. Send `STOP` before saving.
 
-## 6. 修改硬件和控制参数
+## 6. Hardware and Control Parameter Changes
 
-主要参数集中在：
+Most parameters are centralized in:
 
 ```text
 lib/QiaoBiFOC/src/qiaobi_config.h
 ```
 
-常见修改项：
+Common modifications:
 
-| 常量 | 用途 |
+| Constant | Purpose |
 | --- | --- |
-| `kEnablePin` / `kEnableActiveLevel` | 驱动器使能引脚和有效电平 |
-| `kPowerSupplyVoltage` | 母线电压配置值（非实测），影响占空比换算和电流环限幅 |
-| `kM0PwmPins` / `kM1PwmPins` | 两路电机 PWM 引脚 |
-| `kM0PwmChannels` / `kM1PwmChannels` | 两路 LEDC 通道 |
-| `kPwmFrequencyHz` / `kPwmResolutionBits` | PWM 频率和分辨率 |
-| `kM0I2cSdaPin` / `kM0I2cSclPin` | M0 编码器 I²C 引脚 |
-| `kM1I2cSdaPin` / `kM1I2cSclPin` | M1 编码器 I²C 引脚 |
-| `kM0CurrentPins` / `kM1CurrentPins` | A/B 相电流 ADC 引脚 |
-| `kShuntResistanceOhm` | 采样电阻 |
-| `kCurrentSenseAmplifierGain` | 电流检测运放增益 |
-| `kM0CurrentGainSign` / `kM1CurrentGainSign` | 电流方向校正，反向时改为 `-1.0f` |
-| `kM0PolePairs` / `kM1PolePairs` | 电机磁极对数 |
-| `kM0Direction` / `kM1Direction` | 电机和编码器方向 |
-| `kAlignMaxMovementRad` | 对齐期间允许的最大机械角变化，默认 1 圈 |
-| `kCurrentPidP/I/D/Ramp` | 主程序实际使用的电流 PID 参数 |
-| `kCurrentFilterTimeConstant` | 电流反馈低通时间常数，默认 0.01 s |
-| `kControlPeriodUs` | 主控制循环固定周期，默认 1000 us |
-| `kMaxTargetCurrentA` | 串口目标电流绝对限幅，默认 0.5 A |
-| `kSerialCommandBufferSize` | 串口命令固定缓冲长度，默认 64 字节 |
-| `kSerialCommandTimeoutEnabled` | 串口失联超时保护开关，默认 `false`（目标保持） |
-| `kSerialCommandTimeoutMs` | 启用超时保护后的停止等待时间，默认 500 ms |
-| `kEncoderMaxConsecutiveErrors` | 编码器连续读取失败停机阈值，默认 20 次 |
-| `kOverCurrentThresholdA` | 原始相电流软件过流阈值，默认 1.5 A |
-| `kOverCurrentDebounceCycles` | 过流连续超阈值次数，默认 3 次 |
-| `kSerialBaudRate` | 串口波特率 |
+| `kEnablePin` / `kEnableActiveLevel` | Driver enable pin and active level |
+| `kPowerSupplyVoltage` | Configured bus voltage (not measured); affects duty conversion and current-loop limiting |
+| `kM0PwmPins` / `kM1PwmPins` | PWM pins for both motors |
+| `kM0PwmChannels` / `kM1PwmChannels` | LEDC channels for both motors |
+| `kPwmFrequencyHz` / `kPwmResolutionBits` | PWM frequency and resolution |
+| `kM0I2cSdaPin` / `kM0I2cSclPin` | M0 encoder I²C pins |
+| `kM1I2cSdaPin` / `kM1I2cSclPin` | M1 encoder I²C pins |
+| `kM0CurrentPins` / `kM1CurrentPins` | A/B phase current ADC pins |
+| `kShuntResistanceOhm` | Shunt resistor |
+| `kCurrentSenseAmplifierGain` | Current-sense amplifier gain |
+| `kM0CurrentGainSign` / `kM1CurrentGainSign` | Current direction correction; use `-1.0f` when reversed |
+| `kM0PolePairs` / `kM1PolePairs` | Motor pole pairs |
+| `kM0Direction` / `kM1Direction` | Motor and encoder directions |
+| `kAlignMaxMovementRad` | Maximum allowed mechanical angle change during alignment; one revolution by default |
+| `kCurrentPidP/I/D/Ramp` | Current PID parameters actually used by the main program |
+| `kCurrentFilterTimeConstant` | Current-feedback low-pass time constant; 0.01 s by default |
+| `kControlPeriodUs` | Fixed main-control-loop period; 1000 us by default |
+| `kMaxTargetCurrentA` | Absolute serial target-current limit; 0.5 A by default |
+| `kSerialCommandBufferSize` | Fixed serial command buffer length; 64 bytes by default |
+| `kSerialCommandTimeoutEnabled` | Serial connection-loss timeout switch; defaults to `false` (hold target) |
+| `kSerialCommandTimeoutMs` | Stop delay after enabling timeout protection; 500 ms by default |
+| `kEncoderMaxConsecutiveErrors` | Consecutive encoder read failures before shutdown; 20 by default |
+| `kOverCurrentThresholdA` | Raw phase-current software overcurrent threshold; 1.5 A by default |
+| `kOverCurrentDebounceCycles` | Consecutive overcurrent cycles; 3 by default |
+| `kSerialBaudRate` | Serial baud rate |
 
-修改硬件参数后需要重新构建并烧录。电机方向、极对数或电流方向改变后，应重新执行上电对齐。
+Rebuild and reflash after changing hardware parameters. Repeat power-up alignment after changing motor direction, pole pairs, or current direction.
 
-新增部署开关：
+Additional deployment switches:
 
-| 常量 | 默认值 | 作用 |
+| Constant | Default | Purpose |
 | --- | --- | --- |
-| `kI2cTimeoutMs` | 20 ms | 单次编码器 I²C 超时，防止总线挂死 |
-| `kWatchdogTimeoutS` | 5 s | `loopTask` 看门狗超时 |
-| `kFaultReportIntervalMs` | 1500 ms | 故障锁存后的串口提醒间隔 |
-| `kSkipAlignIfSaved` | `false` | 显式开启后允许使用 NVS 零电角度跳过机械对齐 |
-| `kAutoLoadConfig` | `false` | 显式开启后上电加载 NVS 控制参数 |
+| `kI2cTimeoutMs` | 20 ms | Per-operation encoder I²C timeout to prevent a stuck bus |
+| `kWatchdogTimeoutS` | 5 s | `loopTask` watchdog timeout |
+| `kFaultReportIntervalMs` | 1500 ms | Serial reminder interval after a fault is latched |
+| `kSkipAlignIfSaved` | `false` | When explicitly enabled, allows NVS zero electrical angles to skip mechanical alignment |
+| `kAutoLoadConfig` | `false` | When explicitly enabled, loads NVS control parameters at power-up |
 
-`qiaobi_config.h` 末尾增加了编译期检查，覆盖 GPIO、ADC1 引脚、LEDC 时钟、I²C、目标/过流阈值关系、串口缓冲和周期参数。
+`qiaobi_config.h` now includes compile-time checks for GPIOs, ADC1 pins, LEDC timing, I²C, target/overcurrent threshold relationships, the serial buffer, and timing parameters.
 
-**独立启停的硬件边界**：当前 `kEnablePin` 是两路共用 GPIO。`M0 0`/`M1 0` 只能独立停止该路；若需要一路驱动器断电而另一路继续运行，必须为每路驱动器提供独立 EN 控制并修改硬件/配置。
+**Hardware boundary for independent stopping**: The current `kEnablePin` is shared by both motors. `M0 0` / `M1 0` can stop only the corresponding motor. If one driver must be powered down while the other continues running, provide independent EN control for each driver and modify the hardware/configuration.
 
-## 7. 切换控制模式
+## 7. Switching Control Modes
 
-默认两路均为电流力矩模式。现在无需修改源码或重新烧录，可用 `MODE0`/`MODE1` 在线切换：
+Both motors default to current/torque mode. You can now switch modes online with `MODE0` / `MODE1` without modifying source code or reflashing:
 
-1. 用 `GET` 查看当前模式与 PID；
-2. 必要时用 `VPx`/`APx` 等命令设置对应环参数；
-3. 发送 `MODE0 VEL\n`，该路目标自动清零并复位控制器；发送 `MODE0 POS\n` 或 `MODE0 VELPOS\n` 时则先保持当前机械位置，避免突然回零；
-4. 用 `M0 <目标>\n` 设置该模式目标，先用小目标验证。
+1. Use `GET` to inspect the current mode and PIDs;
+2. Set the relevant loop parameters with commands such as `VPx` / `APx` if necessary;
+3. Send `MODE0 VEL\n`. That motor's target is cleared and its controller is reset. Send `MODE0 POS\n` or `MODE0 VELPOS\n` to hold the current mechanical position first and avoid sudden zeroing;
+4. Use `M0 <target>\n` to set the target for that mode. Verify with a small target first.
 
-切换模式会复位该路电流/速度/角度 PID 与滤波器，避免旧积分残留。默认裸数字仍按两路当前模式解释：`TORQUE` 为 A，`VEL` 为 rad/s，`POS` 和 `VELPOS` 为 rad。命令目标边界分别为 ±0.5 A（可由 `LIMIT` 修改）、±100000 rad/s；位置目标以接收命令时的累计角度为中心，最大相对偏移 ±6283.185 rad（1000 圈），避免多圈运行后的绝对目标被错误截断。速度环/角度环产生的内部电流指令还会受 `LIMIT` 约束，避免绕过电流目标保护。
+Changing modes resets that motor's current/velocity/angle PIDs and filters to prevent residual integration. Bare numbers are still interpreted according to each motor's current mode: A for `TORQUE`, rad/s for `VEL`, and rad for `POS` and `VELPOS`. Command target boundaries are ±0.5 A (adjustable with `LIMIT`) and ±100000 rad/s. Position targets are limited to ±6283.185 rad (1000 turns) relative to the accumulated angle when the command is received, preventing absolute targets after multi-turn operation from being incorrectly clamped. Internal current commands generated by velocity/angle loops are also constrained by `LIMIT` so they cannot bypass current-target protection.
 
-`STOP`、裸数字 `0`、`M0/M1 0` 和串口失联超时都会停止对应控制：力矩/速度模式下目标为零并撤销输出；位置模式下则把目标设为当前累计角、撤销闭环输出（`ACTIVE=0`），**不会把绝对位置改写为 0 rad，也不经过位置目标限幅**。需要重新启用位置保持时，发送非零位置目标，或重新进入 `POS`/`VELPOS` 模式以保持当前位置。`ZERO0`/`ZERO1` 仅在两路均停止时可用，并会清除对应旧目标。
+`STOP`, the bare number `0`, and the serial connection-loss timeout all stop the corresponding control. In torque/velocity mode, the target becomes zero. In position mode, closed-loop output is withdrawn and **the absolute position is not rewritten to 0 rad**. To resume position holding, send a nonzero position target or re-enter `POS` / `VELPOS` to hold the current position.
 
-可用接口：
+Available interfaces:
 
-| 模式 | M0 接口 | M1 接口 | 目标单位 |
+| Mode | M0 interface | M1 interface | Target unit |
 | --- | --- | --- | --- |
-| 电流力矩 | `QB_M0_setTorque` | `QB_M1_setTorque` | A |
-| 速度闭环 | `QB_M0_setVelocity` | `QB_M1_setVelocity` | rad/s |
-| 位置闭环 | `QB_M0_set_Force_Angle` | `QB_M1_set_Force_Angle` | rad |
-| 位置-速度-电流 | `QB_M0_set_Velocity_Angle` | `QB_M1_set_Velocity_Angle` | rad |
+| Current/torque | `QB_M0_setTorque` | `QB_M1_setTorque` | A |
+| Velocity loop | `QB_M0_setVelocity` | `QB_M1_setVelocity` | rad/s |
+| Position loop | `QB_M0_set_Force_Angle` | `QB_M1_set_Force_Angle` | rad |
+| Position-velocity-current | `QB_M0_set_Velocity_Angle` | `QB_M1_set_Velocity_Angle` | rad |
 
-底层 `QB_M0_setTorque(Uq, angle_el)` / `QB_M1_setTorque(Uq, angle_el)` 接收的是 **q 轴电压（V）和电角度（rad）**，与上层单参数 `QB_Mx_setTorque(Target)` 的电流目标接口不同。
+The low-level `QB_M0_setTorque(Uq, angle_el)` / `QB_M1_setTorque(Uq, angle_el)` functions accept **q-axis voltage (V) and electrical angle (rad)**. They differ from the single-parameter `QB_Mx_setTorque(Target)` current-target interface.
 
-## 8. 工程结构
+## 8. Project Structure
 
 ```text
 .
-├── platformio.ini                 # lolin32_lite / esp32dev / native 配置
+├── platformio.ini                 # lolin32_lite / esp32dev / native configuration
 ├── src/
-│   └── main.cpp                   # 入口、初始化流程和固定周期控制
+│   └── main.cpp                   # Entry point, initialization, and fixed-cycle control
 ├── lib/QiaoBiFOC/
-│   ├── library.json               # PlatformIO 库元数据
+│   ├── library.json               # PlatformIO library metadata
 │   └── src/
-│       ├── qiaobi_config.h        # 集中硬件、控制环和串口参数
-│       ├── QiaoBiFOC.cpp/.h       # 双电机 FOC、运行状态和公共接口
-│       ├── qiaobi_console.cpp/.h  # 串口命令、查询与故障提示
-│       ├── qiaobi_math.cpp/.h     # Clarke/Park、角度归一化与跨零速度
-│       ├── qiaobi_svpwm.cpp/.h    # 可测试的七段式 SVPWM 计算核心
-│       ├── qiaobi_as5600.cpp/.h   # 编码器驱动
-│       ├── qiaobi_current.cpp/.h  # 电流采样和零偏校准
-│       ├── qiaobi_pid.cpp/.h      # PID 控制器
-│       └── qiaobi_lowpass_filter.cpp/.h # 一阶低通滤波
+│       ├── qiaobi_config.h        # Centralized hardware, control-loop, and serial parameters
+│       ├── QiaoBiFOC.cpp/.h       # Dual-motor FOC, runtime state, and public interface
+│       ├── qiaobi_console.cpp/.h  # Serial commands, queries, and fault guidance
+│       ├── qiaobi_math.cpp/.h     # Clarke/Park, angle normalization, and wrap-aware velocity
+│       ├── qiaobi_svpwm.cpp/.h    # Testable seven-segment SVPWM core
+│       ├── qiaobi_as5600.cpp/.h   # Encoder driver
+│       ├── qiaobi_current.cpp/.h  # Current sensing and offset calibration
+│       ├── qiaobi_pid.cpp/.h      # PID controllers
+│       └── qiaobi_lowpass_filter.cpp/.h # First-order low-pass filter
 ├── tools/
-│   └── run_native_tests.ps1     # native 单元测试启动脚本
-├── test/test_qiaobi_algorithms/  # 原生单元测试
-├── LICENSE                         # GPL-3.0 许可证
-├── NOTICE                          # 来源与修改说明
-├── README.md
-└── README.en.md                    # 英文文档
+│   └── run_native_tests.ps1      # Native unit-test launcher
+├── test/test_qiaobi_algorithms/  # Native unit tests
+├── LICENSE                         # GPL-3.0 license
+├── NOTICE                          # Attribution and modification notes
+├── README.md                       # English documentation
+└── README.zh-CN.md                 # Chinese documentation
 ```
 
-PlatformIO 会自动发现 `lib/QiaoBiFOC`，并将 `lib/QiaoBiFOC/src` 加入头文件搜索路径。工程不需要额外第三方 PlatformIO 库：编码器使用 ESP-IDF 新版 `i2c_master` 驱动（1 MHz），电流采样使用 `adc_oneshot` 直采，PWM 使用 Arduino-ESP32 LEDC，串口使用 Arduino Serial。
+PlatformIO automatically discovers `lib/QiaoBiFOC` and adds `lib/QiaoBiFOC/src` to the header search path. No additional third-party PlatformIO libraries are required: the encoders use the ESP-IDF new `i2c_master` driver (1 MHz), current sensing uses `adc_oneshot` directly, PWM uses Arduino-ESP32 LEDC, and the console uses Arduino Serial.
 
-## 9. 移植结果说明
+## 9. Porting Results
 
-### 源工程检查
+### Source Project Inspection
 
-源目录为扁平 Arduino 工程，共 11 个文件，没有 `platformio.ini`、`library.json` 或额外依赖目录。实现双电机 SVPWM 所需的文件为：
+The source directory was a flat Arduino project containing 11 files, with no `platformio.ini`, `library.json`, or additional dependency directory. Files used for dual-motor SVPWM included:
 
-- DengFOC V0.2 的 Arduino 入口及对应 `.cpp/.h` 源文件
-- `DengFOC.cpp/.h`
-- `AS5600.cpp/.h`
-- `InlineCurrent.cpp/.h`
-- `pid.cpp/.h`
-- `lowpass_filter.cpp/.h`
+- The DengFOC V0.2 Arduino entry point and corresponding `.cpp/.h` source files;
+- `DengFOC.cpp/.h`;
+- `AS5600.cpp/.h`;
+- `InlineCurrent.cpp/.h`;
+- `pid.cpp/.h`;
+- `lowpass_filter.cpp/.h`.
 
-### 迁移方式
+### Porting Method
 
-- 将算法和驱动文件迁入 `lib/QiaoBiFOC/src`，在重命名为 QiaoBi FOC 时保留原实现、GPL 声明与数值路径。
-- 将 `.ino` 入口适配为 `src/main.cpp`。
-- 新增 `qiaobi_config.h`，把原先分散在源码中的引脚、PWM、I²C、ADC、电机及控制参数集中管理。
-- `platformio.ini` 固定为 `espressif32@8.0.0`，保留 `lolin32_lite` 和 Arduino 框架，并设置 115200 串口监视速率。
+- Algorithm and driver files were moved into `lib/QiaoBiFOC/src`, preserving the original implementation, GPL notices, and numerical paths when renaming the project to QiaoBi FOC;
+- The `.ino` entry point was adapted to `src/main.cpp`;
+- `qiaobi_config.h` was added to centralize pins, PWM, I²C, ADC, motor, and control parameters previously scattered across source files;
+- `platformio.ini` pins `espressif32@8.0.0`, retains the `lolin32_lite` environment and Arduino framework, and sets the serial monitor rate to 115200.
 
-### ESP32 / Arduino 适配
+### ESP32 / Arduino Adaptation
 
-当前环境使用 Arduino-ESP32 3.3.12，旧式 `ledcSetup()` 和 `ledcAttachPin()` 已不再提供，因此：
+The current environment uses Arduino-ESP32 3.3.12, where the legacy `ledcSetup()` and `ledcAttachPin()` functions are no longer available. Therefore:
 
-- 使用 `ledcAttachChannel(pin, freq, resolution, channel)` 绑定六个 PWM 通道；
-- 使用按 GPIO 寻址的 `ledcWrite(pin, duty)` 输出占空比；
-- 保持源工程的 30 kHz、8 位、0–255 占空比和通道映射不变。
+- `ledcAttachChannel(pin, freq, resolution, channel)` binds the six PWM channels;
+- GPIO-addressed `ledcWrite(pin, duty)` sets the duty cycle;
+- The source project's 30 kHz, 8-bit, 0–255 duty cycle, and channel mapping are unchanged.
 
-同时修正了源工程的初始化问题：
+Initialization issues in the source project were also corrected:
 
-- 初始化期间保持驱动器禁用，PWM 绑定并清零后才使能，避免使能边沿出现不确定占空比；
-- 明确初始化未使用的 C 相 ADC 引脚，避免读取未初始化内存；
-- 两路速度环按目标电流限幅（`kMaxTargetCurrentA`）初始化输出限幅，并随 `LIMIT` 修改同步跟随，避免积分饱和；
-- 电流环输出限制在 `Vbus/√3` 的 SVPWM 线性调制区，避免负 `T0` 过调制。
+- The driver remains disabled during initialization and is enabled only after PWM channels are bound and cleared, avoiding an uncertain duty cycle on the enable edge;
+- Unused phase-C ADC pins are explicitly initialized to avoid reading uninitialized memory;
+- Both velocity-loop output limits are initialized to the target current limit (`kMaxTargetCurrentA`) and follow `LIMIT` changes to avoid integral windup;
+- Current-loop output is limited to the `Vbus/√3` SVPWM linear-modulation region to avoid overmodulation with negative `T0`.
 
-### 保留的算法和功能
+### Preserved Algorithms and Features
 
-- SVPWM 六扇区判断、有效矢量时间 `T1/T2`、零矢量时间 `T0` 和七段占空比分配；
-- 两相电流 Clarke/Park 变换及 q 轴电流计算；
-- AS5600 12 位角度读取、跨零圈数累计和速度计算；
-- 梯形积分 PID、积分限幅、输出限幅和变化率限制；
-- 电流、速度、位置及位置-速度-电流控制接口；
-- 单串口目标同时控制两路电机；
-- 串口输出字段、顺序和格式。
+- SVPWM six-sector selection, active-vector times `T1/T2`, zero-vector time `T0`, and seven-segment duty allocation;
+- Two-phase current Clarke/Park transforms and q-axis current calculation;
+- AS5600 12-bit angle reading, revolution counting across wraparound, and velocity calculation;
+- Trapezoidal-integration PID, integral limiting, output limiting, and slew-rate limiting;
+- Current, velocity, position, and position-velocity-current control interfaces;
+- One serial target controlling both motors simultaneously;
+- Serial output fields, order, and format.
 
-### 构建验证
+### Build Verification
 
-已在当前 Windows 环境完成两个 ESP32 环境构建：
+Both ESP32 environments have been built in the current Windows environment:
 
 ```powershell
 & "C:\Users\18960\.platformio\penv\Scripts\pio.exe" run -e lolin32_lite
 & "C:\Users\18960\.platformio\penv\Scripts\pio.exe" run -e esp32dev
 ```
 
-构建成功，算法核心与控制台均参与编译。最近一次构建资源占用：
+The builds succeeded, with both the algorithm core and console included. Resource usage from the latest build:
 
-- Flash：`lolin32_lite` 347,791 字节、`esp32dev` 347,791 字节，约 26.5%；
-- RAM：24,696 字节，约 7.5%；
-- 固件输出：`.pio/build/lolin32_lite/firmware.bin`、`.pio/build/esp32dev/firmware.bin`。
+- Flash: 347,791 bytes for both `lolin32_lite` and `esp32dev`, approximately 26.5%;
+- RAM: 24,696 bytes, approximately 7.5%;
+- Firmware outputs: `.pio/build/lolin32_lite/firmware.bin` and `.pio/build/esp32dev/firmware.bin`.
 
-## 10. 安全保护与可靠性改进
+## 10. Safety and Reliability Improvements
 
-本轮在保留双电机 SVPWM 算法和控制流程的基础上，增加了以下保护与健壮性措施：
+While retaining the dual-motor SVPWM algorithm and control flow, this revision adds the following protection and robustness measures:
 
-### 运行安全
+### Runtime Safety
 
-- **目标保护**：串口目标进行 `isfinite()` 校验；力矩模式限制到运行时电流限幅（初始为 `kMaxTargetCurrentA`），速度/位置模式使用各自单位边界。非力矩模式的内部电流指令也受电流限幅约束，非法命令不会改变当前目标。
-- **失联停止（可选）**：默认关闭以支持单次输入后持续运行；`TIMEOUT ON [ms]` 可在运行时启用并同时作用于两路目标。
-- **软件过流**：任一路原始相电流连续超过阈值达到设定次数后，锁存故障、禁用驱动器并清零六路 PWM。
-- **编码器容错**：I²C 写入和读取均检查返回值；失败时保留上次有效角度，连续失败达到阈值后锁存故障。
-- **对齐保护**：对齐前检查参数和编码器状态，对齐期间检查通信、相电流和机械角变化；异常转动或过流时禁止进入主循环。
-- **故障锁存**：故障后不会自动恢复。串口会打印原因、恢复指引并周期提醒；排除问题后可重新上电，非编码器故障可显式 `CLEAR` 后重新对齐。
-- **故障态命令隔离**：故障后目标命令被拒绝，不会出现“回显目标但实际停机”的误导。
-- **看门狗与 I²C 超时**：两路编码器单次 I²C 事务超时 20 ms，`loopTask` 看门狗 5 s；喂狗失败会触发芯片复位，复位后的 EN/PWM 安全态仍需结合硬件下拉实测。上电时先执行 I²C 总线恢复（SCL 脉冲 + STOP），防止复位打断读事务导致 AS5600 锁死总线。
-- **分路保护**：M0/M1 过流阈值可独立设置；可选超速保护默认关闭。
+- **Target protection**: Serial targets are checked with `isfinite()`. Torque mode is limited to the runtime current limit (initially `kMaxTargetCurrentA`), while velocity/position modes use their own unit boundaries. Internal current commands in non-torque modes are also constrained by the current limit. Invalid commands do not change the current target.
+- **Connection-loss stopping (optional)**: Disabled by default to support continuous operation after one input. `TIMEOUT ON [ms]` enables it at runtime for both targets.
+- **Software overcurrent protection**: If either motor's raw phase current exceeds its threshold for the configured number of consecutive cycles, a fault is latched, the driver is disabled, and all six PWM outputs are cleared.
+- **Encoder fault tolerance**: I²C write and read return values are checked. On failure, the last valid angle is retained; a fault is latched after the consecutive-failure threshold is reached.
+- **Alignment protection**: Parameters and encoder state are checked before alignment. Communication, phase current, and mechanical angle change are monitored during alignment. Abnormal movement or overcurrent prevents entry into the main loop.
+- **Fault latching**: The system does not recover automatically. The serial port prints the reason and recovery guidance and reminds periodically. Power-cycle after resolving the issue, or explicitly use `CLEAR` for non-encoder faults and realign.
+- **Command isolation in the fault state**: Target commands are rejected after a fault, avoiding the misleading behavior of echoing a target while the motor is actually stopped.
+- **Watchdog and I²C timeouts**: Each encoder I²C transaction has a 20 ms timeout, and the `loopTask` watchdog is 5 s. A failed watchdog feed resets the chip. The safe EN/PWM state after reset must still be verified with hardware pull-downs. At boot an I²C bus recovery (SCL pulses + STOP) runs first, preventing an AS5600 bus lockup when a reset interrupts a read transaction.
+- **Per-motor protection**: M0/M1 overcurrent thresholds can be set independently. Optional overspeed protection is disabled by default.
 
-### PWM 与初始化
+### PWM and Initialization
 
-- 驱动器在 PWM 初始化为零占空比前保持禁用，初始化完成后才允许使能。
-- `QB_disable()` 会同时清零六路 PWM，并复位全部 PID 和低通滤波状态。
-- 电流环和底层 `QB_M0_setTorque()` / `QB_M1_setTorque()` 均限制在 SVPWM 线性调制区。
-- SVPWM 扇区号限制在 1–6，`T0` 限制在 0–1，消除浮点边界和异常占空比。
-- PWM 输出函数遇到 NaN、Inf 或非法母线电压时直接写零并返回。
+- The driver remains disabled until PWM is initialized to zero duty and can be enabled only after initialization completes;
+- `QB_disable()` clears all six PWM outputs and resets all PID and low-pass filter states;
+- Both the current loop and low-level `QB_M0_setTorque()` / `QB_M1_setTorque()` are limited to the SVPWM linear-modulation region;
+- SVPWM sector numbers are limited to 1–6 and `T0` to 0–1, eliminating floating-point boundary issues and abnormal duty cycles;
+- PWM output functions write zero and return immediately for NaN, Inf, or invalid bus voltage.
 
-### 实时性与数值健壮性
+### Real-Time Behavior and Numerical Robustness
 
-- 主循环使用 `micros()` 固定到 1 ms 周期，超时后重新对齐周期，避免追帧。
-- 电流反馈低通时间常数由 50 ms 调整为 10 ms，降低电流环额外相位滞后；更换电机或 PID 参数后应重新整定。
-- 串口命令改用 64 字节固定缓冲，支持一次粘贴多条命令；超长命令丢弃到换行并输出一次错误提示。命令解析层独立，裸浮点数旧协议保留。
-- SVPWM、Clarke/Park、跨零圈数和速度计算提取为纯函数核心，便于原生单元测试；两路公开包装接口不变。
-- PID 遇到非有限误差时复位并返回零；低通滤波器增加重置接口和非有限输入保护。
-- 编码器时间戳改为无符号类型，累计角度内部使用 `double`，降低长时间运行溢出和精度退化风险。
-- ADC 显式设置为 11 dB 衰减，使 3.3 V 量程假设与硬件配置一致。
+- The main loop uses `micros()` to maintain a fixed 1 ms period and realigns the period after an overrun instead of trying to catch up;
+- The current-feedback low-pass time constant was reduced from 50 ms to 10 ms to reduce additional current-loop phase lag. Retune after changing motors or PID parameters;
+- Serial commands use a fixed 64-byte buffer and support pasting multiple commands. Oversized commands are discarded through the newline with one error message. Command parsing is separate, and the legacy bare-floating-point protocol is retained;
+- SVPWM, Clarke/Park, wrap-aware revolution counting, and velocity calculation were extracted into a pure-function core for native unit testing. Both public wrapper interfaces remain unchanged;
+- PID controllers reset and return zero for non-finite errors. The low-pass filter adds a reset interface and non-finite input protection;
+- Encoder timestamps use unsigned types, and cumulative angles use `double` internally to reduce overflow and precision-degradation risks during long runs;
+- ADC attenuation is explicitly set to 11 dB so the 3.3 V range assumption matches the hardware configuration.
 
-> **硬件约束**：GPIO12 的 strapping 风险无法通过软件完全消除。必须确认驱动器 EN 输入在 ESP32 复位期间不会把 GPIO12 拉高，必要时增加下拉电阻或改用其他 GPIO。软件过流阈值 `kOverCurrentThresholdA` 也需要根据实际采样电阻、运放增益和电机额定电流整定。默认目标保持模式下，串口断开不会自动停止电机，必须发送 `0` 或使用硬件急停/驱动器禁用措施。
+> **Hardware constraint**: Software cannot completely eliminate the GPIO12 strapping risk. Confirm that the driver EN input does not pull GPIO12 high during ESP32 reset. Add a pull-down resistor or use another GPIO if necessary. The software overcurrent threshold `kOverCurrentThresholdA` must also be tuned for the actual shunt resistor, amplifier gain, and motor rated current. With the default target-hold mode, disconnecting the serial port does not stop the motor automatically. Send `0` or use a hardware emergency stop/driver-disable measure.
 
-## 11. 构建、测试与未验证事项
+## 11. Build, Tests, and Unverified Items
 
-### 构建与测试
+### Build and Tests
 
-已完成 `lolin32_lite` 和 `esp32dev` 固件交叉编译。`pio run` 默认只构建 `lolin32_lite`，避免一次操作处理多个环境；`esp32dev` 可通过 `-e esp32dev` 显式构建，`native` 是可选的主机端算法测试环境，不会参与普通 Build。
+Firmware cross-compilation has been completed for `lolin32_lite` and `esp32dev`. By default, `pio run` builds only `lolin32_lite` to avoid processing multiple environments in one operation. Build `esp32dev` explicitly with `-e esp32dev`. The optional `native` environment is for host-side algorithm tests and is not part of a normal build.
 
-Windows 上运行 native 测试可使用项目脚本：
+On Windows, run native tests with the project script:
 
 ```powershell
 .\tools\run_native_tests.ps1
 ```
 
-脚本会自动查找 `g++` 和 PlatformIO。如果本机没有 C++ 编译器，可让脚本通过 `winget` 安装 MSYS2 MinGW-w64：
+The script automatically locates `g++` and PlatformIO. If no C++ compiler is installed, the script can install MSYS2 MinGW-w64 through `winget`:
 
 ```powershell
 .\tools\run_native_tests.ps1 -Install
 ```
 
-该安装步骤**只对需要运行单元测试的开发者有意义**；仅编译、烧录和运行 ESP32 固件时无需执行。
+This installation step is **only relevant for developers who need to run unit tests**. It is not required merely to build, upload, and run ESP32 firmware.
 
-测试覆盖 PID 比例/积分/ramp/限幅/NaN 复位、低通滤波、SVPWM 六扇区与非法输入、Clarke/Park、角度归一化、跨零圈数和速度差分。已使用 MinGW-w64 GCC 16.2.0 实际运行，**14 项测试全部通过**。
+Tests cover PID proportional/integral/ramp/limiting/NaN reset, low-pass filtering, six-sector SVPWM and invalid inputs, Clarke/Park, angle normalization, wrap-aware revolution counting, and velocity differencing. They have been run with MinGW-w64 GCC 16.2.0, and **all 14 tests pass**.
 
-硬件在环、过流、看门狗和编码器故障注入需按实测清单人工执行。
+Hardware-in-the-loop, overcurrent, watchdog, and encoder-fault injection tests must be performed manually using a hardware checklist.
 
-### 仍需实测确认
+### Items Requiring Hardware Verification
 
-以下内容仍需要结合实际硬件确认：
+The following still need to be confirmed with actual hardware:
 
-- 外接线是否与源工程一致，特别是驱动器使能极性和电机相序；
-- AS5600 是否正常连接、I²C 上拉是否合适以及实际地址是否为 `0x36`；
-- 电流采样方向、0.01 Ω 采样电阻和 50 倍运放增益是否准确；
-- 两路电机是否均为 7 对极，编码器安装方向是否与配置一致；
-- 实际母线电压是否为 12.6 V，30 kHz PWM 和驱动器死区是否匹配；
-- ADC 参考电压、线性度及零偏校准是否满足控制要求；
-- 双电机带载性能、电流环和速度环稳定性；
-- 实际控制周期是否满足电机和驱动器要求；
-- 默认 0.5 A 目标限幅和 1.5 A 软件过流阈值是否适合实际电机与采样电路；
-- GPIO12 在复位期间是否始终为低电平。
+- Whether external wiring matches the source project, especially driver enable polarity and motor phase sequence;
+- Whether the AS5600 is correctly connected, I²C pull-ups are suitable, and the actual address is `0x36`;
+- Whether the current-sense direction, 0.01 Ω shunt resistor, and 50× amplifier gain are accurate;
+- Whether both motors have 7 pole pairs and encoder orientation matches the configuration;
+- Whether actual bus voltage is 12.6 V and 30 kHz PWM matches the driver dead time;
+- Whether ADC reference voltage, linearity, and offset calibration meet control requirements;
+- Dual-motor loaded performance and current/velocity-loop stability;
+- Whether the actual control period meets motor and driver requirements;
+- Whether the default 0.5 A target limit and 1.5 A software overcurrent threshold suit the actual motor and sensing circuit;
+- Whether GPIO12 remains low throughout reset.
 
-- 用户已完成早期移植版本的首次上电测试。本轮工程化改动尚未烧录到实际板卡，必须重新验证：编码器通信、电流方向、机械对齐、发送 `0` 停止、独立目标、运行时超时停止、CLEAR 后重新对齐、NVS 保存/加载、过流停机、看门狗复位和双电机带载稳定性。
+- The user completed an initial power-up test of an early port. The engineering changes in this revision have not yet been flashed to the actual board and must be revalidated: encoder communication, current direction, mechanical alignment, stopping with `0`, independent targets, runtime timeout stopping, realignment after `CLEAR`, NVS save/load, overcurrent shutdown, watchdog reset, and dual-motor loaded stability.
 
-### 默认行为兼容性
+### Default Behavior Compatibility
 
-- 裸浮点数仍同时设置两路目标；
-- 默认失联超时仍关闭，单次输入持续运行；
-- 发送 `0` 仍停止两路；
-- 默认每 101 个循环输出原五字段 CSV；
-- 默认每次上电仍执行机械对齐，不自动加载 NVS；
-- 默认两路仍为力矩模式，SVPWM/PID 数值路径与公开自由函数接口保留；NVS 中的分路模式只有在显式保存/加载或开启自动加载后才会恢复。
+- Bare floating-point numbers still set both targets;
+- The connection-loss timeout remains disabled by default, so one input runs continuously;
+- Sending `0` still stops both motors;
+- The legacy five-field CSV is still printed every 101 loops by default;
+- Mechanical alignment still runs on every power-up without automatically loading NVS;
+- Both motors still default to torque mode. SVPWM/PID numerical paths and public free-function interfaces are retained. Per-motor modes saved in NVS are restored only after explicit save/load or when automatic loading is enabled.
 
-新增行为均有命令或配置开关显式触发，包括跳过对齐、自动加载参数、失联停止、CLEAR、模式切换和扩展遥测。
+New behaviors are explicitly triggered by commands or configuration switches, including alignment skipping, automatic parameter loading, connection-loss stopping, `CLEAR`, mode switching, and extended telemetry.
 
-### 重命名与兼容性
+### Renaming and Compatibility
 
-- QiaoBi FOC 是对原 DengFOC 示例的公开 API 不兼容重命名：`DFOC_*` 统一改为 `QB_*`，`DengFOC.h` 改为 `QiaoBiFOC.h`，其他头文件改为 `qiaobi_*.h`。外部工程需要同步修改 include 和接口名。
-- 串口命令、裸数字协议、五字段 CSV 与扩展 CSV 字段顺序保持不变，原串口上位机无需改名即可继续使用。
-- Preferences/NVS 命名空间由 `"foc"` 改为 `"qiaobi_foc"`，配置结构版本重置为 1。程序不会自动读取或迁移旧 `"foc"` 数据；升级后请重新执行 `SAVE CONFIG` 和 `SAVE ALIGN`。`FACTORY` 只清理新命名空间。
+- QiaoBi FOC is an incompatible public-API rename of the original DengFOC example: `DFOC_*` becomes `QB_*`, `DengFOC.h` becomes `QiaoBiFOC.h`, and other headers become `qiaobi_*.h`. External projects must update includes and interface names accordingly.
+- Serial commands, the bare-number protocol, and the field order of both five-field and extended CSV remain unchanged. The original serial host software can continue to be used without renaming.
+- The Preferences/NVS namespace changed from `"foc"` to `"qiaobi_foc"`, and the configuration structure version was reset to 1. Existing `"foc"` data is not read or migrated automatically. After upgrading, run `SAVE CONFIG` and `SAVE ALIGN` again. `FACTORY` clears only the new namespace.
 
-## 12. Windows 上位机
+## 12. Copyright and License
 
-Windows 上位机已于 2026-11-28 迁出本仓库，现为独立项目，本机位于 `D:\python\FOC\foc_desktop`（本仓库 `tools/` 仅保留 native 测试脚本）。上位机基于 PySide6、pyserial 和 pyqtgraph，提供双电机独立目标、四种控制模式（TORQUE/VEL/POS/VELPOS，POS/VELPOS 为相对坐标）、PID 与保护参数在线整定、实时 Iq/速度/角度曲线、故障提示、串口日志和 CSV 记录。项目状态与需求见该目录的 `PROJECT_TRACKING.md` 与 `REQUIREMENTS.md`。
+QiaoBi FOC was modified by Qiaobi from DengFOC V0.2:
 
-### 独立环境
+- Project copyright: Copyright (C) 2026 Qiaobi
+- Original copyright: Copyright (C) 灯哥 (DengFOC)
+- License: GNU General Public License Version 3 or any later version (GPL-3.0-or-later)
 
-所有依赖只安装到项目内的 `.venv`，不修改系统 Python 或全局包。首次使用在**上位机项目根目录**执行：
-
-```powershell
-cd D:\python\FOC\foc_desktop
-.\setup_env.ps1
-```
-
-启动上位机：
-
-```powershell
-.\run_desktop.ps1
-```
-
-运行自动化测试：
-
-```powershell
-.\.venv\Scripts\python.exe -m pytest -q
-```
-
-打包为不需要安装 Python 的 Windows 文件夹：
-
-```powershell
-.\build_exe.ps1
-```
-
-输出位于 `dist\QiaoBiFOC`，运行其中的 `QiaoBiFOC.exe`。
-
-### 连接与安全行为
-
-- 默认波特率为 115200，连接后先发送 `STOP`，不会自动恢复上次目标；
-- 端口列表优先排列 CH340、CP210、FT232 等 USB 串口，避免默认选中主板自带串口（如 COM1）后“已连接但收不到 FOC 数据”；连接后 4 秒内未收到 `READY` 会给出换端口提示；
-- 初始化时依次执行 `STREAM OFF`、`GET`、`FAULT?`、`TIMEOUT ON 500` 和 `STREAM EXT 50`（20 Hz 遥测）；
-- 运行中每 200 ms 发送一次普通 `GET`，同时刷新状态并作为固件失联保护心跳；重启/TIMEOUT/STREAM 恢复时改用 nonce GET 和 nonce `FAULT?` 屏障；
-- 统一停止按钮使用最高命令优先级，串口断开时也会尝试发送 `STOP`；
-- 目标、模式和停止控件只在“已连接、`READY=1`、无故障锁存、有效遥测足够新、TIMEOUT ON 500 已确认且无恢复屏障”时启用，每路面板会显示当前禁用原因；
-- 目标数字框获得焦点时会全选旧值；**只有按 Enter 或点击“设置目标”才会下发**，输入后点击其他地方不会发送；
-- POS/VELPOS 面板值为相对入口零点的偏移（进入模式自动锁存累计角度零点，"重新锁定位置零点"可重新锁零），避免小绝对目标导致多圈飞行；
-- `CLEAR`、`CAL`、`ALIGN`、`LOAD ALIGN` 和 `FACTORY` 等操作需要二次确认；
-- 同一串口不能被 VOFA、串口监视器和本上位机同时打开；端口被占用时会提示关闭其他程序；
-- 软件停止不能替代硬件急停、驱动器过流保护和限流电源。
-
-### 验证边界
-
-上位机单元测试当前 **84 项**全部通过（覆盖协议解析、命令优先级、目标显式下发、输入防冲刷、量程联动、POS 相对坐标、CSV 记录与界面构建），固件 native 测试 **14/14** 通过；COM7 实机已验证连接、`READY` 状态、扩展遥测解析与 TORQUE 滑块平滑控制。VEL 抖动修复（固件 SI 化与限幅跟随）已烧录、POS 相对坐标已打包，待实机验收；实际电机带载控制、通信失联后的硬件停止、故障注入和长时间运行仍需按安全清单在实机上验证。
-
-## 13. 版权与许可
-
-QiaoBi FOC 由 Qiaobi 基于 DengFOC V0.2 修改而来：
-
-- 本项目版权：Copyright (C) 2026 Qiaobi
-- 原始版权：Copyright (C) 灯哥（DengFOC）
-- 许可证：GNU General Public License Version 3 or any later version（GPL-3.0-or-later）
-
-原始版权、署名和许可声明必须保留。完整来源与修改说明见 `NOTICE`，许可证
-全文见 `LICENSE`。分发本项目或修改后的固件时，必须同时提供相应源代码并遵守
-GPL-3.0-or-later 的要求。
+The original copyright, attribution, and license notices must be retained. See `NOTICE` for complete attribution and modification notes and `LICENSE` for the full license text. When distributing this project or modified firmware, you must provide the corresponding source code and comply with GPL-3.0-or-later.
