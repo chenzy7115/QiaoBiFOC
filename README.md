@@ -876,7 +876,7 @@ The script automatically locates `g++` and PlatformIO. If no C++ compiler is ins
 
 This installation step is **only relevant for developers who need to run unit tests**. It is not required merely to build, upload, and run ESP32 firmware.
 
-Tests cover PID proportional/integral/ramp/limiting/NaN reset, low-pass filtering, six-sector SVPWM and invalid inputs, Clarke/Park, angle normalization, wrap-aware revolution counting, and velocity differencing. They have been run with MinGW-w64 GCC 16.2.0, and **all 14 tests pass**.
+Tests cover PID proportional/integral/ramp/limiting/NaN reset, low-pass filtering, six-sector SVPWM and invalid inputs, Clarke/Park, angle normalization, wrap-aware revolution counting, and velocity differencing. They have been run with MinGW-w64 GCC 16.2.0, and **all 25 tests pass**. The QiaoBi FOC Desktop test suite passes **864/864**.
 
 Hardware-in-the-loop, overcurrent, watchdog, and encoder-fault injection tests must be performed manually using a hardware checklist.
 
@@ -895,7 +895,7 @@ The following still need to be confirmed with actual hardware:
 - Whether the default 0.5 A target limit and 1.5 A software overcurrent threshold suit the actual motor and sensing circuit;
 - Whether GPIO12 remains low throughout reset.
 
-- The user completed an initial power-up test of an early port. The engineering changes in this revision have not yet been flashed to the actual board and must be revalidated: encoder communication, current direction, mechanical alignment, stopping with `0`, independent targets, runtime timeout stopping, realignment after `CLEAR`, NVS save/load, overcurrent shutdown, watchdog reset, and dual-motor loaded stability.
+- The project's final real-machine test (S-10) passed on COM7 with M1 motion plus a light load and M0 zero-target protection, covering the serial link, independent targets, stopping, and connection-loss behavior. Other hardware combinations and the remaining checklist items still require validation.
 
 ### Default Behavior Compatibility
 
