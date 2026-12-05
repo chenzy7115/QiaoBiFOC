@@ -2,6 +2,10 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
+> **教学版（PlatformIO / Arduino，WEMOS LOLIN32 Lite）。** 生产版固件（ESP-IDF v6.0.2，协议 v1.2）见
+> [qiaobi-foc](https://github.com/chenzy7115/qiaobi-foc)，配套上位机见
+> [qiaobi-foc-desktop](https://github.com/chenzy7115/qiaobi-foc-desktop)。
+
 ## 固件 + 上位机：两个仓库配合使用
 
 本仓库是 **ESP32 固件**；Windows 上位机位于

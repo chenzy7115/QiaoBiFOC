@@ -2,6 +2,10 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
+> **Teaching edition (PlatformIO / Arduino, WEMOS LOLIN32 Lite).** The production firmware
+> (ESP-IDF v6.0.2, protocol v1.2) is [qiaobi-foc](https://github.com/chenzy7115/qiaobi-foc);
+> its desktop app is [qiaobi-foc-desktop](https://github.com/chenzy7115/qiaobi-foc-desktop).
+
 ## Firmware + desktop app: use both repositories together
 
 This repository is the **ESP32 firmware**. The Windows host application lives in
